@@ -27,7 +27,7 @@ export function snapTimeToGrid(
       stepSec = beatSec;
       break;
     case '1/4':
-      stepSec = beatSec / 4;
+      stepSec = beatSec;
       break;
     case '1/8':
       stepSec = beatSec / 2;
