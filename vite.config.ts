@@ -6,6 +6,8 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    // Relative asset URLs allow the production bundle to run from Electron's file:// origin.
+    base: './',
     plugins: [
       react(),
       tailwindcss(),
