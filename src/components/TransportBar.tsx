@@ -185,7 +185,7 @@ export function TransportBar({
             type="button"
             onClick={onSaveProjectJson}
             className="flex items-center gap-1 px-1.5 py-1 text-xs font-medium text-[#D1D5DB] bg-[#1C202A] border border-white/[0.08] rounded hover:bg-[#252A36] transition-colors whitespace-nowrap shrink-0"
-            title="Save Project JSON"
+            title="Save self-contained Cadence project (includes audio)"
           >
             <Download className="w-3.5 h-3.5" />
             <span>Save</span>
@@ -194,7 +194,7 @@ export function TransportBar({
             type="button"
             onClick={() => jsonInputRef.current?.click()}
             className="flex items-center gap-1 px-1.5 py-1 text-xs font-medium text-[#D1D5DB] bg-[#1C202A] border border-white/[0.08] rounded hover:bg-[#252A36] transition-colors whitespace-nowrap shrink-0"
-            title="Open Project JSON"
+            title="Open Cadence archive or legacy JSON project"
           >
             <FolderOpen className="w-3.5 h-3.5" />
             <span>Open</span>
@@ -214,7 +214,7 @@ export function TransportBar({
           <input
             ref={jsonInputRef}
             type="file"
-            accept=".json,application/json"
+            accept=".cadence,.json,application/octet-stream,application/json"
             className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];
