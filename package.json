@@ -90,8 +90,13 @@
       "category": "AudioVideo",
       "synopsis": "Multi-track digital audio workstation",
       "description": "Cadence Studio multi-track DAW and audio production workstation.",
-      "maintainer": "Md Nazim <344194127+nazim-assdi@users.noreply.github.com>",
-      "desktopName": "Cadence Studio"
+      "maintainer": "Md Nazim <344194127+nazim-assdi@users.noreply.github.com>"
     }
+  },
+  "desktopName": "Cadence Studio",
+  "description": "Cadence Studio multi-track digital audio workstation.",
+  "author": {
+    "name": "Md Nazim",
+    "email": "344194127+nazim-assdi@users.noreply.github.com"
   }
 }
