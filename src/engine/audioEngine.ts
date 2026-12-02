@@ -165,6 +165,15 @@ export class StudioAudioEngine {
     return this.sources;
   }
 
+  public replaceSourceBuffers(sources: Record<string, AudioBuffer>): void {
+    this.sources = { ...sources };
+  }
+
+  public async decodeAudioData(data: ArrayBuffer, project: DawProject): Promise<AudioBuffer> {
+    const ctx = this.ensureInitialized(project);
+    return await ctx.decodeAudioData(data.slice(0));
+  }
+
   private buildMasterGraph(ctx: AudioContext, project: DawProject): void {
     this.masterGain = ctx.createGain();
     this.masterGain.gain.value = dbToLinear(project.master.volumeDb);
