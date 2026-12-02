@@ -60,14 +60,29 @@ export async function createProjectArchive(
     );
   }
 
+  let videoAssetEntry: string | null = null;
+  let archivedProject = project;
+  if (project.videoTrack?.videoUrl?.startsWith('blob:')) {
+    const response = await fetch(project.videoTrack.videoUrl);
+    if (!response.ok) throw new Error('Could not read the imported video for project saving.');
+    const videoBlob = await response.blob();
+    videoAssetEntry = 'video/source';
+    zip.file(videoAssetEntry, videoBlob);
+    archivedProject = {
+      ...project,
+      videoTrack: { ...project.videoTrack, videoUrl: null },
+    };
+  }
+
   zip.file(
     ARCHIVE_FILE,
     JSON.stringify(
       {
         format: ARCHIVE_FORMAT,
         schemaVersion: ARCHIVE_VERSION,
-        project,
+        project: archivedProject,
         recordedTakes,
+        videoAssetEntry,
       },
       null,
       2
@@ -112,10 +127,24 @@ export async function loadProjectArchive(
     throw new Error('The Cadence project file is invalid or uses an unsupported version.');
   }
 
-  const project = document.project;
+  let project = document.project;
   const recordedTakes = Array.isArray(document.recordedTakes)
     ? (document.recordedTakes as RecordedTake[])
     : [];
+  if (typeof document.videoAssetEntry === 'string') {
+    const videoEntry = zip.file(document.videoAssetEntry);
+    if (!videoEntry || !project.videoTrack) {
+      throw new Error('The project video asset is missing. The archive may be damaged.');
+    }
+    const videoBlob = await videoEntry.async('blob');
+    project = {
+      ...project,
+      videoTrack: {
+        ...project.videoTrack,
+        videoUrl: URL.createObjectURL(videoBlob),
+      },
+    };
+  }
   const sourceIds = [
     ...new Set(project.tracks.flatMap((track) => track.clips.map((clip) => clip.sourceId))),
   ];
