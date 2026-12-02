@@ -19,6 +19,7 @@ import { audioEngine } from './engine/audioEngine';
 import { separateStemsMidSide } from './dsp/midSide';
 import { splitClipAtTime } from './engine/timelineMath';
 import { scanProjectCopyright } from './dsp/fingerprintScanner';
+import { createProjectArchive, isDawProject, loadProjectArchive } from './dsp/projectArchive';
 import { generateMidiToVocalGuide, generatePromptAudioBuffer } from './engine/generativeAudio';
 import {
   computeClipPeakDb,
@@ -64,7 +65,7 @@ function triggerDownload(blob: Blob, filename: string) {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
 export default function App() {
@@ -656,27 +657,68 @@ export default function App() {
     }
   };
 
-  const handleSaveProjectJson = () => {
-    const json = JSON.stringify(project, null, 2);
-    triggerDownload(
-      new Blob([json], { type: 'application/json' }),
-      `${project.name.replace(/[^a-z0-9_-]+/gi, '_')}.cadence.json`
-    );
+  const handleSaveProjectJson = async () => {
+    try {
+      const archive = await createProjectArchive(
+        project,
+        audioEngine.getAllSources(),
+        recordedTakes
+      );
+      const filename = `${project.name.replace(/[^a-z0-9_-]+/gi, '_') || 'Cadence_Project'}.cadence`;
+      triggerDownload(archive, filename);
+      const sourceCount = new Set(
+        project.tracks.flatMap((track) => track.clips.map((clip) => clip.sourceId))
+      ).size;
+      showNotice(`Saved "${project.name}" with ${sourceCount} embedded audio source(s).`);
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : 'Could not save Cadence project archive.');
+    }
   };
 
   const handleLoadProjectJson = async (file: File) => {
     try {
-      const text = await file.text();
-      const parsed = JSON.parse(text) as DawProject;
-      if (parsed && Array.isArray(parsed.tracks) && parsed.master) {
+      if (file.name.toLowerCase().endsWith('.cadence')) {
+        const loaded = await loadProjectArchive(
+          file,
+          (data, loadedProject) => audioEngine.decodeAudioData(data, loadedProject)
+        );
         audioEngine.stop();
+        audioEngine.replaceSourceBuffers(loaded.sources);
+        setSources({ ...loaded.sources });
         setIsPlaying(false);
-        setProject(parsed);
-        if (parsed.tracks[0]) setSelectedTrackId(parsed.tracks[0].id);
-        showNotice(`Loaded project "${parsed.name}".`);
+        setProject(loaded.project);
+        setRecordedTakes(loaded.recordedTakes);
+        setHistoryPast([]);
+        setHistoryFuture([]);
+        if (loaded.project.tracks[0]) setSelectedTrackId(loaded.project.tracks[0].id);
+        setSelectedClipId(loaded.project.tracks[0]?.clips[0]?.id ?? null);
+        showNotice(
+          `Loaded "${loaded.project.name}" with ${Object.keys(loaded.sources).length} audio source(s).`
+        );
+        return;
       }
-    } catch {
-      showNotice('Invalid project JSON file.');
+
+      // Backward compatibility for older metadata-only .json project files.
+      const parsed = JSON.parse(await file.text()) as unknown;
+      if (!isDawProject(parsed)) throw new Error('Invalid or unsupported project JSON file.');
+      audioEngine.stop();
+      setIsPlaying(false);
+      setProject(parsed);
+      setRecordedTakes([]);
+      setHistoryPast([]);
+      setHistoryFuture([]);
+      if (parsed.tracks[0]) setSelectedTrackId(parsed.tracks[0].id);
+      const missing = [
+        ...new Set(parsed.tracks.flatMap((track) => track.clips.map((clip) => clip.sourceId))),
+      ].filter((sourceId) => !audioEngine.getSourceBuffer(sourceId));
+      setSources({ ...audioEngine.getAllSources() });
+      showNotice(
+        missing.length > 0
+          ? `Loaded legacy project metadata, but ${missing.length} audio source(s) were not embedded. Use .cadence archives to preserve audio.`
+          : `Loaded legacy project "${parsed.name}".`
+      );
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : 'Could not open this project file.');
     }
   };
 
