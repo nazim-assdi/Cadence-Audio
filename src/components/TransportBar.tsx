@@ -374,6 +374,7 @@ export function TransportBar({
           >
             <option value="bar">Bar</option>
             <option value="beat">Beat</option>
+            <option value="1/4">1/4 Note</option>
             <option value="1/8">1/8 Note</option>
             <option value="1/16">1/16 Note</option>
             <option value="off">Off</option>
