@@ -44,6 +44,14 @@ test('evaluateEqCurve returns flat 0dB when EQ is bypassed', () => {
   assert.deepEqual(bypassed, [0, 0, 0]);
 });
 
+test('quarter-note snap equals one beat and eighth/sixteenth notes subdivide it', () => {
+  const bpm = 120;
+  const beatSec = 60 / bpm;
+  assert.equal(snapTimeToGrid(0.72, bpm, '1/4'), beatSec);
+  assert.equal(snapTimeToGrid(0.18, bpm, '1/8'), beatSec / 2);
+  assert.equal(snapTimeToGrid(0.12, bpm, '1/16'), beatSec / 4);
+});
+
 test('Mid-Side stem separation isolates center vocal and wide stereo side instrumental', () => {
   const sr = 48000;
   const len = 4800; // 100ms
