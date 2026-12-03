@@ -789,6 +789,7 @@ export class StudioAudioEngine {
           type: 'config',
           fx: track.fx.advanced,
           automation: track.fxAutomation ?? {},
+          clips: track.clips.map((clip) => ({ startTimeSec: clip.startTimeSec, durationSec: clip.durationSec })),
           bpm: project.bpm,
         });
       }
