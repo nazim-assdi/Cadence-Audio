@@ -78,7 +78,7 @@ export function StudioMenuBar({
       window.removeEventListener('pointerdown', handlePointerDown);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, []);
+  }, [onSaveProject]);
 
   const runAction = (action: () => void) => {
     setOpenMenu(null);
