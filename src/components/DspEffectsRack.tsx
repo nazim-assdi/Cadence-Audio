@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AdvancedFxState, EqBand, ModularNodeGraph, Spatial3DState, Track, TrackFxState } from '../types/daw';
+import type { EqBand, ModularNodeGraph, Spatial3DState, Track, TrackFxState } from '../types/daw';
 import { evaluateEqCurve } from '../dsp/biquad';
 import { computeBinauralCues, computeSurroundSpeakerGains } from '../dsp/spatialHrtf';
 import {
