@@ -31,6 +31,7 @@ import {
   type SynthSequenceNote,
   type SynthWaveform,
 } from './dsp/audioUtilities';
+import { StudioMenuBar } from './components/StudioMenuBar';
 import { TopBar } from './components/TopBar';
 import { TransportBar } from './components/TransportBar';
 import { TrackHeaderList } from './components/TrackHeaderList';
@@ -1109,6 +1110,18 @@ export default function App() {
       className="h-screen w-screen flex flex-col bg-[#0E1014] text-[#E6E8EC] overflow-hidden"
       data-state={isPlaying ? 'playing' : 'stopped'}
     >
+      <StudioMenuBar
+        canUndo={historyPast.length > 0}
+        canRedo={historyFuture.length > 0}
+        activeView={activeView}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        onSaveProject={handleSaveProjectJson}
+        onLoadProject={(file) => void handleLoadProjectJson(file)}
+        onImportAudio={(file) => void handleImportAudioFile(file)}
+        onOpenExport={() => setIsExportOpen(true)}
+        onSelectView={setActiveView}
+      />
       <TopBar
         activeView={activeView}
         onSelectView={setActiveView}
