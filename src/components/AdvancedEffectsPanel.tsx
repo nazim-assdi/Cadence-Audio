@@ -106,7 +106,7 @@ export function AdvancedEffectsPanel({ value: fx, onChange, onRenderHarmonizer, 
       <div className="max-w-7xl mx-auto space-y-5">
         <div className="flex items-center justify-between flex-wrap gap-3">
           <div>
-            <h2 className="text-base font-semibold text-[#F3F4F6]">Advanced Creative FX · 32 Processors</h2>
+            <h2 className="text-base font-semibold text-[#F3F4F6]">Advanced Creative FX · 48 Processors</h2>
             <p className="text-xs text-[#7D8795] mt-1">
               Expanded studio DSP suite · Track level · Settings are saved inside the project
             </p>
@@ -379,8 +379,173 @@ export function AdvancedEffectsPanel({ value: fx, onChange, onRenderHarmonizer, 
           </Card>
           </div>
         </div>
+
+        <div className="border-t border-white/[0.08] pt-5 space-y-3">
+          <div>
+            <h3 className="text-sm font-semibold text-[#F3F4F6]">Mastering, Restoration & Spatial Suite · 16 New FX</h3>
+            <p className="text-[10px] text-[#7D8795] mt-1">
+              Offline selected-clip DSP. Binaural panning is an ITD/ILD + head-shadow approximation; vocal formant processing is a formant-color layer, not a full LPC/phase-vocoder editor.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+            <Card title="1 · Sub-Harmonic Aligner" subtitle="Measures low-band stereo correlation and shifts only the sub component toward a tighter mono-compatible alignment. Stereo sources only." enabled={fx.subHarmonicAlignEnabled} onToggle={(v) => onChange({ subHarmonicAlignEnabled: v })}>
+              <Slider label="Low-band focus" value={fx.subHarmonicAlignFrequencyHz} min={45} max={240} step={1} unit=" Hz" onChange={(v) => onChange({ subHarmonicAlignFrequencyHz: v })} />
+              <Slider label="Search range" value={fx.subHarmonicAlignMaxDelayMs} min={0.1} max={8} step={0.1} unit=" ms" onChange={(v) => onChange({ subHarmonicAlignMaxDelayMs: v })} />
+              <Slider label="Alignment amount" value={fx.subHarmonicAlignMix} min={0} max={1} step={0.01} onChange={(v) => onChange({ subHarmonicAlignMix: v })} />
+            </Card>
+
+            <Card title="2 · Spectral De-Clicker & De-Crackler" subtitle="Adaptive short-window impulse repair for vinyl ticks, pops and digital clicks. This is sample-domain offline repair, not FFT spectral interpolation." enabled={fx.spectralDeClickEnabled} onToggle={(v) => onChange({ spectralDeClickEnabled: v })}>
+              <Slider label="Detection sensitivity" value={fx.spectralDeClickSensitivity} min={2} max={14} step={0.1} onChange={(v) => onChange({ spectralDeClickSensitivity: v })} />
+              <Slider label="Repair window" value={fx.spectralDeClickWindowMs} min={0.2} max={3} step={0.05} unit=" ms" onChange={(v) => onChange({ spectralDeClickWindowMs: v })} />
+              <Slider label="Repair mix" value={fx.spectralDeClickMix} min={0} max={1} step={0.01} onChange={(v) => onChange({ spectralDeClickMix: v })} />
+            </Card>
+
+            <Card title="3 · Transient Modulator Matrix" subtitle="Independent low, mid and high-band attack/sustain envelopes with adjustable crossovers." enabled={fx.transientMatrixEnabled} onToggle={(v) => onChange({ transientMatrixEnabled: v })}>
+              <div className="grid grid-cols-2 gap-3">
+                <Slider label="Low attack" value={fx.transientMatrixLowAttack} min={-1} max={1} step={0.01} onChange={(v) => onChange({ transientMatrixLowAttack: v })} />
+                <Slider label="Low sustain" value={fx.transientMatrixLowSustain} min={-1} max={1} step={0.01} onChange={(v) => onChange({ transientMatrixLowSustain: v })} />
+                <Slider label="Mid attack" value={fx.transientMatrixMidAttack} min={-1} max={1} step={0.01} onChange={(v) => onChange({ transientMatrixMidAttack: v })} />
+                <Slider label="Mid sustain" value={fx.transientMatrixMidSustain} min={-1} max={1} step={0.01} onChange={(v) => onChange({ transientMatrixMidSustain: v })} />
+                <Slider label="High attack" value={fx.transientMatrixHighAttack} min={-1} max={1} step={0.01} onChange={(v) => onChange({ transientMatrixHighAttack: v })} />
+                <Slider label="High sustain" value={fx.transientMatrixHighSustain} min={-1} max={1} step={0.01} onChange={(v) => onChange({ transientMatrixHighSustain: v })} />
+              </div>
+              <Slider label="Low crossover" value={fx.transientMatrixLowCrossoverHz} min={80} max={500} step={5} unit=" Hz" onChange={(v) => onChange({ transientMatrixLowCrossoverHz: v })} />
+              <Slider label="High crossover" value={fx.transientMatrixHighCrossoverHz} min={1200} max={10000} step={50} unit=" Hz" onChange={(v) => onChange({ transientMatrixHighCrossoverHz: v })} />
+            </Card>
+
+            <Card title="4 · Vocal Formant Shifter" subtitle="Moves three vocal-formant emphasis regions while leaving the fundamental pitch track unchanged; useful for character/timbre shaping." enabled={fx.vocalFormantEnabled} onToggle={(v) => onChange({ vocalFormantEnabled: v })}>
+              <Slider label="Formant character" value={fx.vocalFormantShift} min={-1} max={1} step={0.01} onChange={(v) => onChange({ vocalFormantShift: v })} />
+              <Slider label="Blend" value={fx.vocalFormantMix} min={0} max={1} step={0.01} onChange={(v) => onChange({ vocalFormantMix: v })} />
+            </Card>
+
+            <Card title="5 · Ensemble & Chorus Modulator" subtitle="Independent multi-voice modulated delay bank for organic width and motion." enabled={fx.ensembleChorusEnabled} onToggle={(v) => onChange({ ensembleChorusEnabled: v })}>
+              <Slider label="Voices" value={fx.ensembleChorusVoices} min={2} max={8} step={1} onChange={(v) => onChange({ ensembleChorusVoices: v })} />
+              <Slider label="Rate" value={fx.ensembleChorusRateHz} min={0.03} max={4} step={0.01} unit=" Hz" onChange={(v) => onChange({ ensembleChorusRateHz: v })} />
+              <Slider label="Depth" value={fx.ensembleChorusDepthMs} min={1} max={22} step={0.1} unit=" ms" onChange={(v) => onChange({ ensembleChorusDepthMs: v })} />
+              <Slider label="Mix" value={fx.ensembleChorusMix} min={0} max={1} step={0.01} onChange={(v) => onChange({ ensembleChorusMix: v })} />
+            </Card>
+
+            <Card title="6 · Binaural / 360° Spatial Panner" subtitle="Virtual azimuth/elevation, interaural time and level differences, distance gain and far-ear filtering. Stereo binaural approximation; not a full-order Ambisonics encoder." enabled={fx.binauralPannerEnabled} onToggle={(v) => onChange({ binauralPannerEnabled: v })}>
+              <Slider label="Azimuth" value={fx.binauralAzimuthDeg} min={-180} max={180} step={1} unit="°" onChange={(v) => onChange({ binauralAzimuthDeg: v })} />
+              <Slider label="Elevation" value={fx.binauralElevationDeg} min={-90} max={90} step={1} unit="°" onChange={(v) => onChange({ binauralElevationDeg: v })} />
+              <Slider label="Distance" value={fx.binauralDistanceM} min={0.5} max={20} step={0.1} unit=" m" onChange={(v) => onChange({ binauralDistanceM: v })} />
+              <Slider label="Stereo width" value={fx.binauralWidth} min={0} max={2} step={0.01} onChange={(v) => onChange({ binauralWidth: v })} />
+              <Slider label="Mix" value={fx.binauralMix} min={0} max={1} step={0.01} onChange={(v) => onChange({ binauralMix: v })} />
+            </Card>
+
+            <Card title="7 · Transient Clipper / Peak Limiter" subtitle="Soft-knee peak trimming to make short transients fit the headroom ceiling with less broadband gain reduction." enabled={fx.transientClipperEnabled} onToggle={(v) => onChange({ transientClipperEnabled: v })}>
+              <Slider label="Start threshold" value={fx.transientClipperThresholdDb} min={-18} max={0} step={0.1} unit=" dBFS" onChange={(v) => onChange({ transientClipperThresholdDb: v })} />
+              <Slider label="Peak ceiling" value={fx.transientClipperCeilingDb} min={-12} max={-0.1} step={0.1} unit=" dBFS" onChange={(v) => onChange({ transientClipperCeilingDb: v })} />
+              <Slider label="Clip amount" value={fx.transientClipperMix} min={0} max={1} step={0.01} onChange={(v) => onChange({ transientClipperMix: v })} />
+            </Card>
+
+            <Card title="8 · Dynamic Resonance Suppressor" subtitle="Detects excess energy around nine resonant center frequencies and applies bounded dynamic attenuation during offline render." enabled={fx.resonanceSuppressorEnabled} onToggle={(v) => onChange({ resonanceSuppressorEnabled: v })}>
+              <Slider label="Sensitivity" value={fx.resonanceSuppressorSensitivity} min={0.05} max={1} step={0.01} onChange={(v) => onChange({ resonanceSuppressorSensitivity: v })} />
+              <Slider label="Maximum reduction" value={fx.resonanceSuppressorRangeDb} min={0} max={18} step={0.1} unit=" dB" onChange={(v) => onChange({ resonanceSuppressorRangeDb: v })} />
+              <Slider label="Release" value={fx.resonanceSuppressorReleaseMs} min={20} max={800} step={5} unit=" ms" onChange={(v) => onChange({ resonanceSuppressorReleaseMs: v })} />
+            </Card>
+
+            <Card title="9 · Spectral Gate" subtitle="Four broad frequency regions use separate envelope gates and a frequency-selective noise floor." enabled={fx.spectralGateEnabled} onToggle={(v) => onChange({ spectralGateEnabled: v })}>
+              <Slider label="Threshold" value={fx.spectralGateThresholdDb} min={-90} max={-12} step={1} unit=" dBFS" onChange={(v) => onChange({ spectralGateThresholdDb: v })} />
+              <Slider label="Below-threshold reduction" value={fx.spectralGateReductionDb} min={0} max={60} step={1} unit=" dB" onChange={(v) => onChange({ spectralGateReductionDb: v })} />
+              <Slider label="Attack" value={fx.spectralGateAttackMs} min={1} max={80} step={1} unit=" ms" onChange={(v) => onChange({ spectralGateAttackMs: v })} />
+              <Slider label="Release" value={fx.spectralGateReleaseMs} min={10} max={1000} step={5} unit=" ms" onChange={(v) => onChange({ spectralGateReleaseMs: v })} />
+            </Card>
+
+            <Card title="10 · Phase Rotator" subtitle="Cascaded all-pass stages rotate waveform phase around a selected pivot without changing the static frequency magnitude response." enabled={fx.phaseRotatorEnabled} onToggle={(v) => onChange({ phaseRotatorEnabled: v })}>
+              <Slider label="Pivot frequency" value={fx.phaseRotatorFrequencyHz} min={25} max={2000} step={1} unit=" Hz" onChange={(v) => onChange({ phaseRotatorFrequencyHz: v })} />
+              <Slider label="All-pass stages" value={fx.phaseRotatorStages} min={1} max={8} step={1} onChange={(v) => onChange({ phaseRotatorStages: v })} />
+              <Slider label="Mix" value={fx.phaseRotatorMix} min={0} max={1} step={0.01} onChange={(v) => onChange({ phaseRotatorMix: v })} />
+            </Card>
+
+            <Card title="11 · Transient Clipper & Soft Saturation" subtitle="Threshold-aware soft saturation for drum and percussion peaks; increases harmonic density while controlling sharp excursions." enabled={fx.softClipSaturationEnabled} onToggle={(v) => onChange({ softClipSaturationEnabled: v })}>
+              <Slider label="Soft threshold" value={fx.softClipThresholdDb} min={-18} max={0} step={0.1} unit=" dBFS" onChange={(v) => onChange({ softClipThresholdDb: v })} />
+              <Slider label="Drive" value={fx.softClipDrive} min={0.1} max={6} step={0.05} onChange={(v) => onChange({ softClipDrive: v })} />
+              <Slider label="Saturation mix" value={fx.softClipMix} min={0} max={1} step={0.01} onChange={(v) => onChange({ softClipMix: v })} />
+            </Card>
+
+            <Card title="12 · Vocal Tuning & Melody Correction" subtitle="Scale-aware monophonic correction plus an editable 8-region pitch contour. This is a compact pitch lane, not a full note-separation/Melodyne editor." enabled={fx.melodyCorrectionEnabled} onToggle={(v) => onChange({ melodyCorrectionEnabled: v })}>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block text-[11px] text-[#9CA3AF] space-y-1">
+                  <span className="block">Key</span>
+                  <select value={fx.melodyCorrectionKey} onChange={(e) => onChange({ melodyCorrectionKey: e.target.value })} className="w-full bg-[#0E1014] rounded border border-white/[0.1] px-2 py-1.5 text-[#E5E7EB]">
+                    {['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'].map((key) => <option key={key} value={key}>{key}</option>)}
+                  </select>
+                </label>
+                <label className="block text-[11px] text-[#9CA3AF] space-y-1">
+                  <span className="block">Scale</span>
+                  <select value={fx.melodyCorrectionScale} onChange={(e) => onChange({ melodyCorrectionScale: e.target.value as AdvancedFxState['melodyCorrectionScale'] })} className="w-full bg-[#0E1014] rounded border border-white/[0.1] px-2 py-1.5 text-[#E5E7EB]">
+                    {['Major','Minor','Chromatic','Pentatonic'].map((scale) => <option key={scale} value={scale}>{scale}</option>)}
+                  </select>
+                </label>
+              </div>
+              <Slider label="Retune speed" value={fx.melodyCorrectionSpeedMs} min={1} max={200} step={1} unit=" ms" onChange={(v) => onChange({ melodyCorrectionSpeedMs: v })} />
+              <Slider label="Correction amount" value={fx.melodyCorrectionMix} min={0} max={1} step={0.01} onChange={(v) => onChange({ melodyCorrectionMix: v })} />
+              <div className="rounded-md border border-white/[0.08] bg-[#0E1014] p-3">
+                <div className="flex justify-between text-[10px] text-[#9CA3AF] mb-2"><span>Pitch curve · clip regions 1–8</span><span>±100 cents</span></div>
+                <div className="grid grid-cols-8 gap-2 items-end">
+                  {Array.from({ length: 8 }, (_, index) => (
+                    <label key={index} className="min-w-0 flex flex-col items-center gap-1">
+                      <span className="text-[9px] text-[#D1D5DB] font-mono">{Math.round(fx.melodyPitchOffsetsCents?.[index] ?? 0)}</span>
+                      <input
+                        aria-label={"Melody pitch region " + (index + 1)}
+                        type="range"
+                        min={-100}
+                        max={100}
+                        step={5}
+                        value={fx.melodyPitchOffsetsCents?.[index] ?? 0}
+                        onChange={(e) => {
+                          const offsets = Array.from({ length: 8 }, (_, i) => fx.melodyPitchOffsetsCents?.[i] ?? 0);
+                          offsets[index] = Number(e.target.value);
+                          onChange({ melodyPitchOffsetsCents: offsets });
+                        }}
+                        className="studio-slider w-full"
+                      />
+                      <span className="text-[9px] text-[#7D8795]">{index + 1}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </Card>
+
+            <Card title="13 · Multi-Mode Filter Sweep" subtitle="Tempo-independent cyclic low-pass, high-pass or band-pass sweep with log-frequency movement." enabled={fx.multiModeFilterSweepEnabled} onToggle={(v) => onChange({ multiModeFilterSweepEnabled: v })}>
+              <label className="block text-[11px] text-[#9CA3AF] space-y-1">
+                <span className="block">Filter mode</span>
+                <select value={fx.multiModeFilterType} onChange={(e) => onChange({ multiModeFilterType: e.target.value as AdvancedFxState['multiModeFilterType'] })} className="w-full bg-[#0E1014] rounded border border-white/[0.1] px-2 py-1.5 text-[#E5E7EB]">
+                  <option value="lowpass">Low-pass</option><option value="highpass">High-pass</option><option value="bandpass">Band-pass</option>
+                </select>
+              </label>
+              <Slider label="Start cutoff" value={fx.multiModeFilterStartHz} min={25} max={18000} step={5} unit=" Hz" onChange={(v) => onChange({ multiModeFilterStartHz: v })} />
+              <Slider label="End cutoff" value={fx.multiModeFilterEndHz} min={25} max={18000} step={5} unit=" Hz" onChange={(v) => onChange({ multiModeFilterEndHz: v })} />
+              <Slider label="Sweep rate" value={fx.multiModeFilterRateHz} min={0.01} max={8} step={0.01} unit=" Hz" onChange={(v) => onChange({ multiModeFilterRateHz: v })} />
+              <Slider label="Resonance" value={fx.multiModeFilterResonance} min={0.3} max={12} step={0.1} onChange={(v) => onChange({ multiModeFilterResonance: v })} />
+              <Slider label="Mix" value={fx.multiModeFilterMix} min={0} max={1} step={0.01} onChange={(v) => onChange({ multiModeFilterMix: v })} />
+            </Card>
+
+            <Card title="14 · Harmonic Enhancer & Air Band" subtitle="Adds upper-harmonic density to the high band and an adjustable high-frequency air lift." enabled={fx.harmonicEnhancerEnabled} onToggle={(v) => onChange({ harmonicEnhancerEnabled: v })}>
+              <Slider label="Harmonic drive" value={fx.harmonicEnhancerDrive} min={0} max={2} step={0.01} onChange={(v) => onChange({ harmonicEnhancerDrive: v })} />
+              <Slider label="Air lift" value={fx.harmonicEnhancerAirDb} min={0} max={12} step={0.1} unit=" dB" onChange={(v) => onChange({ harmonicEnhancerAirDb: v })} />
+              <Slider label="Crossover" value={fx.harmonicEnhancerCrossoverHz} min={1500} max={12000} step={50} unit=" Hz" onChange={(v) => onChange({ harmonicEnhancerCrossoverHz: v })} />
+              <Slider label="Mix" value={fx.harmonicEnhancerMix} min={0} max={1} step={0.01} onChange={(v) => onChange({ harmonicEnhancerMix: v })} />
+            </Card>
+
+            <Card title="15 · Headphone Crossfeed" subtitle="Blends a filtered, slightly delayed portion of the opposite stereo channel to soften hard-panned headphone imaging." enabled={fx.crossfeedEnabled} onToggle={(v) => onChange({ crossfeedEnabled: v })}>
+              <Slider label="Crossfeed amount" value={fx.crossfeedAmount} min={0} max={0.7} step={0.01} onChange={(v) => onChange({ crossfeedAmount: v })} />
+              <Slider label="Low-pass cutoff" value={fx.crossfeedCutoffHz} min={150} max={1800} step={10} unit=" Hz" onChange={(v) => onChange({ crossfeedCutoffHz: v })} />
+              <Slider label="Interaural delay" value={fx.crossfeedDelayMs} min={0} max={1} step={0.01} unit=" ms" onChange={(v) => onChange({ crossfeedDelayMs: v })} />
+            </Card>
+
+            <Card title="16 · Dynamic Transient Shaper" subtitle="Adapts attack/sustain gain from the incoming envelope and smooths its response according to sensitivity." enabled={fx.dynamicTransientShaperEnabled} onToggle={(v) => onChange({ dynamicTransientShaperEnabled: v })}>
+              <Slider label="Envelope sensitivity" value={fx.dynamicTransientShaperSensitivity} min={0.05} max={1} step={0.01} onChange={(v) => onChange({ dynamicTransientShaperSensitivity: v })} />
+              <Slider label="Attack" value={fx.dynamicTransientShaperAttack} min={-1} max={1} step={0.01} onChange={(v) => onChange({ dynamicTransientShaperAttack: v })} />
+              <Slider label="Sustain" value={fx.dynamicTransientShaperSustain} min={-1} max={1} step={0.01} onChange={(v) => onChange({ dynamicTransientShaperSustain: v })} />
+              <Slider label="Mix" value={fx.dynamicTransientShaperMix} min={0} max={1} step={0.01} onChange={(v) => onChange({ dynamicTransientShaperMix: v })} />
+            </Card>
+          </div>
+        </div>
+
         <p className="text-[10px] text-[#768293] leading-relaxed">
-          All Advanced FX toggles and values are processed together when you render. This creates a new processed audio source for the selected clip; Undo can restore the previous project state.
+          All 48 Advanced FX toggles and values are processed together when you render. This creates a new processed audio source for the selected clip; Undo can restore the previous project state.
         </p>
       </div>
     </div>
