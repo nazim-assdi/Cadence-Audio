@@ -5,6 +5,14 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const dbGain = (db) => Math.pow(10, db / 20);
 const TAU = Math.PI * 2;
 
+const RESONANCE_CENTERS = [180, 320, 560, 950, 1600, 2700, 4500, 7200, 10500];
+const NOTE_ALIASES = { C:0, "C#":1, Db:1, D:2, "D#":3, Eb:3, E:4, F:5, "F#":6, Gb:6, G:7, "G#":8, Ab:8, A:9, "A#":10, Bb:10, B:11 };
+const SCALE_NOTES = {
+  Major:[0,2,4,5,7,9,11],
+  Minor:[0,2,3,5,7,8,10],
+  Chromatic:[0,1,2,3,4,5,6,7,8,9,10,11],
+  Pentatonic:[0,2,4,7,9],
+};
 const AUTOMATION_RANGES = {
   transientClipperThresholdDb: [-18, 0],
   spectralGateThresholdDb: [-90, -12],
@@ -154,19 +162,17 @@ function pitchEstimate(ch, x, sr) {
 }
 
 function nearestScaleNote(midi, key, scale) {
-  const aliases = { C:0, "C#":1, Db:1, D:2, "D#":3, Eb:3, E:4, F:5, "F#":6, Gb:6, G:7, "G#":8, Ab:8, A:9, "A#":10, Bb:10, B:11 };
-  const root = aliases[key] ?? 0;
-  const scales = {
-    Major:[0,2,4,5,7,9,11],
-    Minor:[0,2,3,5,7,8,10],
-    Chromatic:[0,1,2,3,4,5,6,7,8,9,10,11],
-    Pentatonic:[0,2,4,7,9],
-  };
+  const root = NOTE_ALIASES[key] ?? 0;
+  const allowed = SCALE_NOTES[scale || "Major"];
   let best = Math.round(midi);
   let distance = Infinity;
   for (let n = Math.round(midi) - 12; n <= Math.round(midi) + 12; n++) {
     const pc = ((n % 12) + 12) % 12;
-    if (!scales[scale || "Major"].some((v) => (v + root) % 12 === pc)) continue;
+    let allowedNote = false;
+    for (let i = 0; i < allowed.length; i++) {
+      if ((allowed[i] + root) % 12 === pc) { allowedNote = true; break; }
+    }
+    if (!allowedNote) continue;
     const d = Math.abs(n - midi);
     if (d < distance) { distance = d; best = n; }
   }
@@ -178,6 +184,8 @@ class CadenceAdvancedFxProcessor extends AudioWorkletProcessor {
     super();
     this.fx = {};
     this.automation = {};
+    this.automationKeys = [];
+    this.automationOverrides = Object.create(null);
     this.clipWindows = [];
     this.bpm = 120;
     this.transportTime = 0;
@@ -189,6 +197,7 @@ class CadenceAdvancedFxProcessor extends AudioWorkletProcessor {
       if (data.type === "config") {
         this.fx = data.fx || {};
         this.automation = data.automation || {};
+        this.automationKeys = Object.keys(this.automation).filter((key) => AUTOMATION_RANGES[key]);
         this.clipWindows = Array.isArray(data.clipWindows) ? data.clipWindows : [];
         this.bpm = clamp(data.bpm || 120, 30, 300);
       } else if (data.type === "transport") {
@@ -223,20 +232,23 @@ class CadenceAdvancedFxProcessor extends AudioWorkletProcessor {
     return base;
   }
 
+  getParam(key, timeSec, values) {
+    const automated = values[key];
+    return automated === undefined ? this.value(key, timeSec) : automated;
+  }
+
   processChannel(input, channel, timeSec, values) {
     const fx = this.fx;
     const ch = this.channels[channel];
     const sr = sampleRate;
     let x = input;
-    const get = (key) => values[key] ?? this.value(key, timeSec);
-    const wet = (key) => clamp(get(key), 0, 1);
 
     // 1. De-Plosive / De-Reverb
-    if (fx.dePlosiveEnabled) x = onePoleHigh(ch, "dePlosive", x, get("dePlosiveCutoffHz"), sr);
+    if (fx.dePlosiveEnabled) x = onePoleHigh(ch, "dePlosive", x, this.getParam("dePlosiveCutoffHz", timeSec, values), sr);
     if (fx.deReverbEnabled) {
       const env = envelope(ch, "deReverb", x, 8, 240, sr);
-      const threshold = dbGain(get("deReverbThresholdDb"));
-      const floor = dbGain(-Math.abs(get("deReverbReductionDb")));
+      const threshold = dbGain(this.getParam("deReverbThresholdDb", timeSec, values));
+      const floor = dbGain(-Math.abs(this.getParam("deReverbReductionDb", timeSec, values)));
       const target = env >= threshold ? 1 : floor;
       const old = ch.env.deReverbGain ?? 1;
       const gain = old + (target - old) * (target < old ? 0.02 : 0.002);
@@ -247,36 +259,36 @@ class CadenceAdvancedFxProcessor extends AudioWorkletProcessor {
     // 2. Vocoder, ring modulation, tremolo, envelope and bit reduction
     if (fx.vocoderEnabled) {
       const env = envelope(ch, "vocoder", x, 8, 90, sr);
-      const phase = lfo(ch, "vocoder", get("vocoderFrequencyHz"), sr);
+      const phase = lfo(ch, "vocoder", this.getParam("vocoderFrequencyHz", timeSec, values), sr);
       const carrierPhase = ch.phase.vocoderCarrier || 0;
-      ch.phase.vocoderCarrier = (carrierPhase + TAU * get("vocoderFrequencyHz") / sr) % TAU;
+      ch.phase.vocoderCarrier = (carrierPhase + TAU * this.getParam("vocoderFrequencyHz", timeSec, values) / sr) % TAU;
       const carrier = fx.vocoderCarrier === "square"
         ? (Math.sin(ch.phase.vocoderCarrier) >= 0 ? 1 : -1)
         : (ch.phase.vocoderCarrier / Math.PI - 1);
       const voice = carrier * env * 3;
-      const amount = wet("vocoderMix");
+      const amount = clamp(this.getParam("vocoderMix", timeSec, values), 0, 1);
       x = x * (1 - amount) + voice * amount;
       void phase;
     }
     if (fx.ringModEnabled) {
-      const phase = lfo(ch, "ring", get("ringModFrequencyHz"), sr);
-      x *= 1 - wet("ringModMix") + phase * wet("ringModMix");
+      const phase = lfo(ch, "ring", this.getParam("ringModFrequencyHz", timeSec, values), sr);
+      x *= 1 - clamp(this.getParam("ringModMix", timeSec, values), 0, 1) + phase * clamp(this.getParam("ringModMix", timeSec, values), 0, 1);
     }
     if (fx.tremoloEnabled) {
-      const mod = 0.5 + 0.5 * lfo(ch, "tremolo", get("tremoloRateHz"), sr);
-      x *= 1 - wet("tremoloDepth") * 0.9 + mod * wet("tremoloDepth") * 0.9;
+      const mod = 0.5 + 0.5 * lfo(ch, "tremolo", this.getParam("tremoloRateHz", timeSec, values), sr);
+      x *= 1 - clamp(this.getParam("tremoloDepth", timeSec, values), 0, 1) * 0.9 + mod * clamp(this.getParam("tremoloDepth", timeSec, values), 0, 1) * 0.9;
     }
     if (fx.envelopeFollowerEnabled) {
-      const env = envelope(ch, "follower", x, get("envelopeFollowerAttackMs"), get("envelopeFollowerReleaseMs"), sr);
-      x *= 1 - wet("envelopeFollowerDepth") + env * wet("envelopeFollowerDepth") * 2;
+      const env = envelope(ch, "follower", x, this.getParam("envelopeFollowerAttackMs", timeSec, values), this.getParam("envelopeFollowerReleaseMs", timeSec, values), sr);
+      x *= 1 - clamp(this.getParam("envelopeFollowerDepth", timeSec, values), 0, 1) + env * clamp(this.getParam("envelopeFollowerDepth", timeSec, values), 0, 1) * 2;
     }
     if (fx.bitcrusherEnabled) {
-      const rate = clamp(get("bitcrusherSampleRate"), 1000, sr);
+      const rate = clamp(this.getParam("bitcrusherSampleRate", timeSec, values), 1000, sr);
       const hold = Math.max(1, Math.round(sr / rate));
       const counter = (ch.held.bitcrusherCounter || 0) + 1;
       if (counter >= hold) {
         ch.held.bitcrusherCounter = 0;
-        ch.held.bitcrusher = quantize(x, get("bitcrusherBits"));
+        ch.held.bitcrusher = quantize(x, this.getParam("bitcrusherBits", timeSec, values));
       } else ch.held.bitcrusherCounter = counter;
       x = ch.held.bitcrusher ?? x;
     }
@@ -284,68 +296,68 @@ class CadenceAdvancedFxProcessor extends AudioWorkletProcessor {
     // 3. Sub-bass, doubling, vinyl, resonator and gates
     if (fx.subBassEnabled) {
       const env = envelope(ch, "subBass", x, 15, 120, sr);
-      const phase = lfo(ch, "subBass", get("subBassFrequencyHz"), sr);
-      x += phase * env * wet("subBassMix") * 1.6;
+      const phase = lfo(ch, "subBass", this.getParam("subBassFrequencyHz", timeSec, values), sr);
+      x += phase * env * clamp(this.getParam("subBassMix", timeSec, values), 0, 1) * 1.6;
     }
     if (fx.vocalDoublerEnabled) {
-      const d = delayTap(ch, "doubler", x, get("vocalDoublerDelayMs") * sr / 1000, 0, sr, 0.12);
-      x = x * (1 - wet("vocalDoublerMix")) + d * wet("vocalDoublerMix");
+      const d = delayTap(ch, "doubler", x, this.getParam("vocalDoublerDelayMs", timeSec, values) * sr / 1000, 0, sr, 0.12);
+      x = x * (1 - clamp(this.getParam("vocalDoublerMix", timeSec, values), 0, 1)) + d * clamp(this.getParam("vocalDoublerMix", timeSec, values), 0, 1);
     }
     if (fx.vinylEnabled) {
-      const wow = 1 + Math.sin(timeSec * TAU * 0.4) * get("vinylWow") * 0.0015;
+      const wow = 1 + Math.sin(timeSec * TAU * 0.4) * this.getParam("vinylWow", timeSec, values) * 0.0015;
       const d = delayTap(ch, "vinyl", x, 4 * wow, 0, sr, 0.02);
-      const crackle = this.random() < get("vinylCrackle") * 0.0007 ? (this.random() * 2 - 1) * 0.08 : 0;
-      x = x * 0.96 + d * 0.04 + crackle + (this.random() * 2 - 1) * get("vinylNoise") * 0.002;
+      const crackle = this.random() < this.getParam("vinylCrackle", timeSec, values) * 0.0007 ? (this.random() * 2 - 1) * 0.08 : 0;
+      x = x * 0.96 + d * 0.04 + crackle + (this.random() * 2 - 1) * this.getParam("vinylNoise", timeSec, values) * 0.002;
     }
     if (fx.resonatorEnabled) {
-      const band = biquad(ch, "resonator", x, "bandpass", get("resonatorFrequencyHz"), get("resonatorQ"), sr);
-      x = x * (1 - wet("resonatorMix")) + band * wet("resonatorMix") * 2.5;
+      const band = biquad(ch, "resonator", x, "bandpass", this.getParam("resonatorFrequencyHz", timeSec, values), this.getParam("resonatorQ", timeSec, values), sr);
+      x = x * (1 - clamp(this.getParam("resonatorMix", timeSec, values), 0, 1)) + band * clamp(this.getParam("resonatorMix", timeSec, values), 0, 1) * 2.5;
     }
     if (fx.envelopeShaperEnabled) {
-      const env = envelope(ch, "envShaper", x, 5, get("envelopeShaperReleaseMs"), sr);
-      const threshold = dbGain(get("envelopeShaperThresholdDb"));
+      const env = envelope(ch, "envShaper", x, 5, this.getParam("envelopeShaperReleaseMs", timeSec, values), sr);
+      const threshold = dbGain(this.getParam("envelopeShaperThresholdDb", timeSec, values));
       const gain = env > threshold ? 1 : 0.35;
       x *= gain;
     }
     if (fx.harmonizerEnabled) {
-      const pitch = clamp(get("harmonizerSemitones"), -12, 12);
+      const pitch = clamp(this.getParam("harmonizerSemitones", timeSec, values), -12, 12);
       const phase = lfo(ch, "harmonizer", 0.12 + Math.abs(pitch) * 0.012, sr);
       const delayed = delayTap(ch, "harmonizer", x, (18 + phase * 5) * sr / 1000, 0, sr, 0.06);
-      x = x * (1 - wet("harmonizerMix")) + delayed * wet("harmonizerMix");
+      x = x * (1 - clamp(this.getParam("harmonizerMix", timeSec, values), 0, 1)) + delayed * clamp(this.getParam("harmonizerMix", timeSec, values), 0, 1);
     }
     if (fx.dynamicEqEnabled) {
-      const band = biquad(ch, "dynamicEq", x, "bandpass", get("dynamicEqFrequencyHz"), 1.8, sr);
+      const band = biquad(ch, "dynamicEq", x, "bandpass", this.getParam("dynamicEqFrequencyHz", timeSec, values), 1.8, sr);
       const env = envelope(ch, "dynamicEqEnv", band, 4, 90, sr);
-      const over = clamp((env - dbGain(get("dynamicEqThresholdDb"))) * 6, 0, 1);
-      x -= band * over * Math.abs(get("dynamicEqRangeDb")) / 18;
+      const over = clamp((env - dbGain(this.getParam("dynamicEqThresholdDb", timeSec, values))) * 6, 0, 1);
+      x -= band * over * Math.abs(this.getParam("dynamicEqRangeDb", timeSec, values)) / 18;
     }
-    if (fx.tubeEnabled) x = x * (1 - wet("tubeMix")) + softClip(x, 1 + get("tubeDrive") * 6) * wet("tubeMix");
+    if (fx.tubeEnabled) x = x * (1 - clamp(this.getParam("tubeMix", timeSec, values), 0, 1)) + softClip(x, 1 + this.getParam("tubeDrive", timeSec, values) * 6) * clamp(this.getParam("tubeMix", timeSec, values), 0, 1);
     if (fx.multiTapEnabled) {
       const beat = 60 / this.bpm;
       const division = fx.multiTapDivision === "1/4" ? 1 : fx.multiTapDivision === "1/8D" ? 0.75 : fx.multiTapDivision === "1/16" ? 0.25 : 0.5;
       const base = beat * division;
-      const tap1 = delayTap(ch, "multiTap1", x, base * sr, clamp(get("multiTapFeedback"), 0, 0.8), sr, 2);
-      const tap2 = delayTap(ch, "multiTap2", x, base * 2 * sr, clamp(get("multiTapFeedback") * 0.75, 0, 0.8), sr, 2);
-      x += (tap1 * 0.42 + tap2 * 0.28) * wet("multiTapMix");
+      const tap1 = delayTap(ch, "multiTap1", x, base * sr, clamp(this.getParam("multiTapFeedback", timeSec, values), 0, 0.8), sr, 2);
+      const tap2 = delayTap(ch, "multiTap2", x, base * 2 * sr, clamp(this.getParam("multiTapFeedback", timeSec, values) * 0.75, 0, 0.8), sr, 2);
+      x += (tap1 * 0.42 + tap2 * 0.28) * clamp(this.getParam("multiTapMix", timeSec, values), 0, 1);
     }
 
     // 4. Second-generation creative processors
     if (fx.combFilterEnabled) {
-      const delayed = delayTap(ch, "comb", x, get("combFilterDelayMs") * sr / 1000,
-        get("combFilterFeedback"), sr, 0.04);
-      const amount = wet("combFilterMix");
+      const delayed = delayTap(ch, "comb", x, this.getParam("combFilterDelayMs", timeSec, values) * sr / 1000,
+        this.getParam("combFilterFeedback", timeSec, values), sr, 0.04);
+      const amount = clamp(this.getParam("combFilterMix", timeSec, values), 0, 1);
       x = x * (1 - amount) + (x + delayed) * amount;
     }
     if (fx.frequencyShifterEnabled) {
       const shifted = x * Math.sin(ch.phase.frequencyShift || 0);
-      ch.phase.frequencyShift = ((ch.phase.frequencyShift || 0) + TAU * get("frequencyShiftHz") / sr) % TAU;
-      const amount = wet("frequencyShiftMix");
+      ch.phase.frequencyShift = ((ch.phase.frequencyShift || 0) + TAU * this.getParam("frequencyShiftHz", timeSec, values) / sr) % TAU;
+      const amount = clamp(this.getParam("frequencyShiftMix", timeSec, values), 0, 1);
       x = x * (1 - amount) + shifted * amount;
     }
     if (fx.transientModulatorEnabled) {
-      const attack = get("transientModAttack");
-      const sustain = get("transientModSustain");
-      const amount = wet("transientModMix");
+      const attack = this.getParam("transientModAttack", timeSec, values);
+      const sustain = this.getParam("transientModSustain", timeSec, values);
+      const amount = clamp(this.getParam("transientModMix", timeSec, values), 0, 1);
       const fast = envelope(ch, "transientFast", x, 2, 25, sr);
       const slow = envelope(ch, "transientSlow", x, 55, 180, sr);
       const transient = clamp((fast - slow) / Math.max(0.015, slow + 0.015), -1, 1);
@@ -353,19 +365,19 @@ class CadenceAdvancedFxProcessor extends AudioWorkletProcessor {
       x *= 1 - amount + gain * amount;
     }
     if (fx.talkboxEnabled) {
-      const f = get("talkboxFormant");
+      const f = this.getParam("talkboxFormant", timeSec, values);
       const b1 = biquad(ch, "talkbox1", x, "bandpass", 320 + f * 380, 3.4, sr);
       const b2 = biquad(ch, "talkbox2", x, "bandpass", 850 + f * 1050, 3.0, sr);
       const b3 = biquad(ch, "talkbox3", x, "bandpass", 2200 + f * 1200, 2.5, sr);
       const color = b1 * 1.2 + b2 * 1.05 + b3 * 0.7;
-      const amount = wet("talkboxMix");
+      const amount = clamp(this.getParam("talkboxMix", timeSec, values), 0, 1);
       x = x * (1 - amount) + (x * 0.4 + color) * amount;
     }
     if (fx.ensembleEnabled || fx.ensembleChorusEnabled) {
-      const voices = fx.ensembleChorusEnabled ? get("ensembleChorusVoices") : get("ensembleVoices");
-      const rate = fx.ensembleChorusEnabled ? get("ensembleChorusRateHz") : get("ensembleRateHz");
-      const depth = fx.ensembleChorusEnabled ? get("ensembleChorusDepthMs") : get("ensembleDepthMs");
-      const amount = fx.ensembleChorusEnabled ? wet("ensembleChorusMix") : wet("ensembleMix");
+      const voices = fx.ensembleChorusEnabled ? this.getParam("ensembleChorusVoices", timeSec, values) : this.getParam("ensembleVoices", timeSec, values);
+      const rate = fx.ensembleChorusEnabled ? this.getParam("ensembleChorusRateHz", timeSec, values) : this.getParam("ensembleRateHz", timeSec, values);
+      const depth = fx.ensembleChorusEnabled ? this.getParam("ensembleChorusDepthMs", timeSec, values) : this.getParam("ensembleDepthMs", timeSec, values);
+      const amount = fx.ensembleChorusEnabled ? clamp(this.getParam("ensembleChorusMix", timeSec, values), 0, 1) : clamp(this.getParam("ensembleMix", timeSec, values), 0, 1);
       let sum = 0;
       const count = Math.max(2, Math.min(6, Math.round(voices)));
       for (let v = 0; v < count; v++) {
@@ -376,17 +388,17 @@ class CadenceAdvancedFxProcessor extends AudioWorkletProcessor {
     }
     if (fx.subBassSynthEnabled) {
       const pitch = pitchEstimate(ch, x, sr);
-      const frequency = Math.max(get("subBassSynthMinHz"), pitch.hz * 0.5);
+      const frequency = Math.max(this.getParam("subBassSynthMinHz", timeSec, values), pitch.hz * 0.5);
       ch.phase.subSynth = ((ch.phase.subSynth || 0) + TAU * frequency / sr) % TAU;
       const env = envelope(ch, "subBassSynth", x, 8, 90, sr);
-      x += Math.sin(ch.phase.subSynth) * env * wet("subBassSynthMix") * 1.4;
+      x += Math.sin(ch.phase.subSynth) * env * clamp(this.getParam("subBassSynthMix", timeSec, values), 0, 1) * 1.4;
     }
     if (fx.transientGateEnabled) {
-      const env = envelope(ch, "transientGate", x, 1.5, get("transientGateReleaseMs"), sr);
-      const threshold = dbGain(get("transientGateThresholdDb"));
+      const env = envelope(ch, "transientGate", x, 1.5, this.getParam("transientGateReleaseMs", timeSec, values), sr);
+      const threshold = dbGain(this.getParam("transientGateThresholdDb", timeSec, values));
       const old = ch.env.transientGateGain ?? 0;
       const target = env > threshold ? 1 : 0.0001;
-      const hold = get("transientGateHoldMs") * sr / 1000;
+      const hold = this.getParam("transientGateHoldMs", timeSec, values) * sr / 1000;
       ch.held.transientGate = env > threshold ? hold : Math.max(0, (ch.held.transientGate || 0) - 1);
       const next = env > threshold || ch.held.transientGate > 0 ? 1 : target;
       const gain = old + (next - old) * (next > old ? 0.08 : 0.001);
@@ -394,22 +406,22 @@ class CadenceAdvancedFxProcessor extends AudioWorkletProcessor {
       x *= gain;
     }
     if (fx.fdnEnabled) {
-      const d1 = delayTap(ch, "fdn1", x, get("fdnSizeMs") * sr / 1000, get("fdnFeedback"), sr, 0.35);
-      const d2 = delayTap(ch, "fdn2", x, get("fdnSizeMs") * 1.31 * sr / 1000, get("fdnFeedback"), sr, 0.35);
-      const d3 = delayTap(ch, "fdn3", x, get("fdnSizeMs") * 1.73 * sr / 1000, get("fdnFeedback"), sr, 0.35);
-      const d4 = delayTap(ch, "fdn4", x, get("fdnSizeMs") * 2.11 * sr / 1000, get("fdnFeedback"), sr, 0.35);
+      const d1 = delayTap(ch, "fdn1", x, this.getParam("fdnSizeMs", timeSec, values) * sr / 1000, this.getParam("fdnFeedback", timeSec, values), sr, 0.35);
+      const d2 = delayTap(ch, "fdn2", x, this.getParam("fdnSizeMs", timeSec, values) * 1.31 * sr / 1000, this.getParam("fdnFeedback", timeSec, values), sr, 0.35);
+      const d3 = delayTap(ch, "fdn3", x, this.getParam("fdnSizeMs", timeSec, values) * 1.73 * sr / 1000, this.getParam("fdnFeedback", timeSec, values), sr, 0.35);
+      const d4 = delayTap(ch, "fdn4", x, this.getParam("fdnSizeMs", timeSec, values) * 2.11 * sr / 1000, this.getParam("fdnFeedback", timeSec, values), sr, 0.35);
       const feedback = (d1 - d2 + d3 - d4) * 0.25;
-      const damped = onePoleLow(ch, "fdnDamp", feedback, get("fdnDampingHz"), sr);
-      const amount = wet("fdnMix");
+      const damped = onePoleLow(ch, "fdnDamp", feedback, this.getParam("fdnDampingHz", timeSec, values), sr);
+      const amount = clamp(this.getParam("fdnMix", timeSec, values), 0, 1);
       x = x * (1 - amount) + (d1 + d2 + d3 + d4 + damped) * 0.2 * amount;
     }
     if (fx.gateExpanderEnabled || fx.envelopeShaperEnabled) {
       const expander = fx.gateExpanderEnabled;
-      const thresholdDb = expander ? get("gateExpanderThresholdDb") : get("envelopeShaperThresholdDb");
-      const rangeDb = expander ? get("gateExpanderRangeDb") : 18;
-      const ratio = expander ? get("gateExpanderRatio") : 3;
-      const env = envelope(ch, "gateExpander", x, expander ? get("gateExpanderAttackMs") : 5,
-        expander ? get("gateExpanderReleaseMs") : 160, sr);
+      const thresholdDb = expander ? this.getParam("gateExpanderThresholdDb", timeSec, values) : this.getParam("envelopeShaperThresholdDb", timeSec, values);
+      const rangeDb = expander ? this.getParam("gateExpanderRangeDb", timeSec, values) : 18;
+      const ratio = expander ? this.getParam("gateExpanderRatio", timeSec, values) : 3;
+      const env = envelope(ch, "gateExpander", x, expander ? this.getParam("gateExpanderAttackMs", timeSec, values) : 5,
+        expander ? this.getParam("gateExpanderReleaseMs", timeSec, values) : 160, sr);
       const below = env < dbGain(thresholdDb) ? clamp((thresholdDb - 20 * Math.log10(Math.max(1e-7, env))) * (ratio - 1), 0, rangeDb) : 0;
       const target = dbGain(-below);
       const old = ch.env.gateExpanderGain ?? 1;
@@ -417,23 +429,23 @@ class CadenceAdvancedFxProcessor extends AudioWorkletProcessor {
       x *= ch.env.gateExpanderGain;
     }
     if (fx.deBiggerEnabled) {
-      const band = biquad(ch, "deBigger", x, "bandpass", get("deBiggerFrequencyHz"), get("deBiggerQ"), sr);
-      x -= band * (1 - dbGain(-Math.abs(get("deBiggerCutDb"))));
+      const band = biquad(ch, "deBigger", x, "bandpass", this.getParam("deBiggerFrequencyHz", timeSec, values), this.getParam("deBiggerQ", timeSec, values), sr);
+      x -= band * (1 - dbGain(-Math.abs(this.getParam("deBiggerCutDb", timeSec, values))));
     }
     if (fx.autoWahEnabled) {
       const env = envelope(ch, "autoWah", x, 5, 75, sr);
-      const p = clamp(env * (1 + get("autoWahSensitivity") * 16), 0, 1);
-      const freq = get("autoWahMinHz") + p * (get("autoWahMaxHz") - get("autoWahMinHz"));
-      const band = biquad(ch, "autoWah", x, "bandpass", freq, get("autoWahQ"), sr);
-      const amount = wet("autoWahMix");
+      const p = clamp(env * (1 + this.getParam("autoWahSensitivity", timeSec, values) * 16), 0, 1);
+      const freq = this.getParam("autoWahMinHz", timeSec, values) + p * (this.getParam("autoWahMaxHz", timeSec, values) - this.getParam("autoWahMinHz", timeSec, values));
+      const band = biquad(ch, "autoWah", x, "bandpass", freq, this.getParam("autoWahQ", timeSec, values), sr);
+      const amount = clamp(this.getParam("autoWahMix", timeSec, values), 0, 1);
       x = x * (1 - amount) + band * amount * 2;
     }
     if (fx.resonantFilterEnabled) {
-      const sweep = Math.sin(timeSec * TAU * get("resonantFilterRateHz")) * get("resonantFilterSweepHz");
-      const cutoff = clamp(get("resonantFilterCutoffHz") + sweep, 25, sr * 0.42);
+      const sweep = Math.sin(timeSec * TAU * this.getParam("resonantFilterRateHz", timeSec, values)) * this.getParam("resonantFilterSweepHz", timeSec, values);
+      const cutoff = clamp(this.getParam("resonantFilterCutoffHz", timeSec, values) + sweep, 25, sr * 0.42);
       const type = fx.resonantFilterType === "highpass" ? "highpass" : "lowpass";
-      const filtered = biquad(ch, "resonantFilter", x, type, cutoff, get("resonantFilterResonance"), sr);
-      const amount = wet("resonantFilterMix");
+      const filtered = biquad(ch, "resonantFilter", x, type, cutoff, this.getParam("resonantFilterResonance", timeSec, values), sr);
+      const amount = clamp(this.getParam("resonantFilterMix", timeSec, values), 0, 1);
       x = x * (1 - amount) + filtered * amount;
     }
     if (fx.hardTuneEnabled || fx.melodyCorrectionEnabled) {
@@ -443,8 +455,8 @@ class CadenceAdvancedFxProcessor extends AudioWorkletProcessor {
       const scale = melody ? fx.melodyCorrectionScale : fx.hardTuneScale;
       const targetMidi = nearestScaleNote(pitch.midi, key, scale);
       const correction = targetMidi - pitch.midi;
-      const speed = melody ? get("melodyCorrectionSpeedMs") : get("hardTuneSpeedMs");
-      const amount = melody ? wet("melodyCorrectionMix") : wet("hardTuneMix");
+      const speed = melody ? this.getParam("melodyCorrectionSpeedMs", timeSec, values) : this.getParam("hardTuneSpeedMs", timeSec, values);
+      const amount = melody ? clamp(this.getParam("melodyCorrectionMix", timeSec, values), 0, 1) : clamp(this.getParam("hardTuneMix", timeSec, values), 0, 1);
       const smooth = Math.min(1, 128 / (sr * Math.max(0.001, speed / 1000)));
       ch.pitch.midi += (targetMidi - ch.pitch.midi) * smooth;
       let offset = 0;
@@ -462,17 +474,17 @@ class CadenceAdvancedFxProcessor extends AudioWorkletProcessor {
     }
     if (fx.transientShaperProEnabled) {
       const fast = envelope(ch, "proFast", x, 2, 25, sr);
-      const slow = envelope(ch, "proSlow", x, 55, get("transientShaperProReleaseMs"), sr);
+      const slow = envelope(ch, "proSlow", x, 55, this.getParam("transientShaperProReleaseMs", timeSec, values), sr);
       const t = clamp((fast - slow) / Math.max(0.01, slow + 0.01), -1, 1);
-      const gain = clamp(1 + get("transientShaperProAttack") * t + get("transientShaperProSustain") * slow, 0.1, 2.2);
-      x *= 1 - wet("transientShaperProMix") + gain * wet("transientShaperProMix");
+      const gain = clamp(1 + this.getParam("transientShaperProAttack", timeSec, values) * t + this.getParam("transientShaperProSustain", timeSec, values) * slow, 0.1, 2.2);
+      x *= 1 - clamp(this.getParam("transientShaperProMix", timeSec, values), 0, 1) + gain * clamp(this.getParam("transientShaperProMix", timeSec, values), 0, 1);
     }
     if (fx.tapeFlutterEnabled) {
-      const wow = lfo(ch, "tapeWow", 0.42, sr) * get("tapeFlutterAmount") * 2;
-      const flutter = lfo(ch, "tapeFlutter", get("tapeFlutterRateHz"), sr) * get("tapeFlutterAmount");
+      const wow = lfo(ch, "tapeWow", 0.42, sr) * this.getParam("tapeFlutterAmount", timeSec, values) * 2;
+      const flutter = lfo(ch, "tapeFlutter", this.getParam("tapeFlutterRateHz", timeSec, values), sr) * this.getParam("tapeFlutterAmount", timeSec, values);
       const d = delayTap(ch, "tapeFlutter", x, (2 + wow + flutter) * sr / 1000, 0, sr, 0.02);
-      const saturated = softClip(d, 1 + get("tapeHysteresisDrive") * 5);
-      const amount = wet("tapeFlutterMix");
+      const saturated = softClip(d, 1 + this.getParam("tapeHysteresisDrive", timeSec, values) * 5);
+      const amount = clamp(this.getParam("tapeFlutterMix", timeSec, values), 0, 1);
       x = x * (1 - amount) + saturated * amount;
     }
 
@@ -483,40 +495,46 @@ class CadenceAdvancedFxProcessor extends AudioWorkletProcessor {
       const prediction = (older + x) * 0.5;
       const deviation = Math.abs(previous - prediction);
       const local = Math.abs(previous - older) + Math.abs(x - previous);
-      const threshold = Math.max(0.003, local * get("spectralDeClickSensitivity") * 0.5);
+      const threshold = Math.max(0.003, local * this.getParam("spectralDeClickSensitivity", timeSec, values) * 0.5);
       const repaired = deviation > threshold ? prediction : previous;
       ch.previous.deClickOlder = previous;
       ch.previous.deClickPrevious = x;
-      const amount = wet("spectralDeClickMix");
+      const amount = clamp(this.getParam("spectralDeClickMix", timeSec, values), 0, 1);
       x = x * (1 - amount) + repaired * amount;
     }
     if (fx.transientMatrixEnabled) {
-      const low = onePoleLow(ch, "matrixLow", x, get("transientMatrixLowCrossoverHz"), sr);
-      const belowHigh = onePoleLow(ch, "matrixHigh", x, get("transientMatrixHighCrossoverHz"), sr);
-      const bands = [low, belowHigh - low, x - belowHigh];
-      const attacks = [get("transientMatrixLowAttack"), get("transientMatrixMidAttack"), get("transientMatrixHighAttack")];
-      const sustains = [get("transientMatrixLowSustain"), get("transientMatrixMidSustain"), get("transientMatrixHighSustain")];
-      let sum = 0;
-      for (let b = 0; b < 3; b++) {
-        const fast = envelope(ch, "matrixFast" + b, bands[b], 2, 20, sr);
-        const slow = envelope(ch, "matrixSlow" + b, bands[b], 45, 140, sr);
-        const transient = clamp((fast - slow) / Math.max(0.012, slow + 0.012), -1, 1);
-        sum += bands[b] * clamp(1 + attacks[b] * transient + sustains[b] * slow * 2, 0.15, 2.5);
-      }
-      x = sum;
+      const low = onePoleLow(ch, "matrixLow", x, this.getParam("transientMatrixLowCrossoverHz", timeSec, values), sr);
+      const belowHigh = onePoleLow(ch, "matrixHigh", x, this.getParam("transientMatrixHighCrossoverHz", timeSec, values), sr);
+      const lowFast = envelope(ch, "matrixFast0", low, 2, 20, sr);
+      const lowSlow = envelope(ch, "matrixSlow0", low, 45, 140, sr);
+      const lowTransient = clamp((lowFast - lowSlow) / Math.max(0.012, lowSlow + 0.012), -1, 1);
+      const midBand = belowHigh - low;
+      const midFast = envelope(ch, "matrixFast1", midBand, 2, 20, sr);
+      const midSlow = envelope(ch, "matrixSlow1", midBand, 45, 140, sr);
+      const midTransient = clamp((midFast - midSlow) / Math.max(0.012, midSlow + 0.012), -1, 1);
+      const highBand = x - belowHigh;
+      const highFast = envelope(ch, "matrixFast2", highBand, 2, 20, sr);
+      const highSlow = envelope(ch, "matrixSlow2", highBand, 45, 140, sr);
+      const highTransient = clamp((highFast - highSlow) / Math.max(0.012, highSlow + 0.012), -1, 1);
+      x = low * clamp(1 + this.getParam("transientMatrixLowAttack", timeSec, values) * lowTransient
+        + this.getParam("transientMatrixLowSustain", timeSec, values) * lowSlow * 2, 0.15, 2.5)
+        + midBand * clamp(1 + this.getParam("transientMatrixMidAttack", timeSec, values) * midTransient
+        + this.getParam("transientMatrixMidSustain", timeSec, values) * midSlow * 2, 0.15, 2.5)
+        + highBand * clamp(1 + this.getParam("transientMatrixHighAttack", timeSec, values) * highTransient
+        + this.getParam("transientMatrixHighSustain", timeSec, values) * highSlow * 2, 0.15, 2.5);
     }
     if (fx.vocalFormantEnabled) {
-      const shift = Math.pow(2, get("vocalFormantShift") * 0.72);
+      const shift = Math.pow(2, this.getParam("vocalFormantShift", timeSec, values) * 0.72);
       const f1 = biquad(ch, "formant1", x, "bandpass", 650 * shift, 1.7, sr);
       const f2 = biquad(ch, "formant2", x, "bandpass", 1200 * shift, 1.7, sr);
       const f3 = biquad(ch, "formant3", x, "bandpass", 2600 * shift, 2.2, sr);
       const character = x * 0.45 + f1 * 1.4 + f2 * 1.15 + f3 * 0.8;
-      const amount = wet("vocalFormantMix");
+      const amount = clamp(this.getParam("vocalFormantMix", timeSec, values), 0, 1);
       x = x * (1 - amount) + character * amount;
     }
     if (fx.transientClipperEnabled) {
-      const ceiling = dbGain(get("transientClipperCeilingDb"));
-      const threshold = Math.min(dbGain(get("transientClipperThresholdDb")), ceiling * 0.98);
+      const ceiling = dbGain(this.getParam("transientClipperCeilingDb", timeSec, values));
+      const threshold = Math.min(dbGain(this.getParam("transientClipperThresholdDb", timeSec, values)), ceiling * 0.98);
       const magnitude = Math.abs(x);
       let clipped = x;
       if (magnitude > threshold * 0.82) {
@@ -524,19 +542,19 @@ class CadenceAdvancedFxProcessor extends AudioWorkletProcessor {
         const over = Math.max(0, magnitude - threshold + knee);
         clipped = Math.sign(x) * Math.min(ceiling, threshold - knee + knee * Math.tanh(over / knee));
       }
-      const amount = wet("transientClipperMix");
+      const amount = clamp(this.getParam("transientClipperMix", timeSec, values), 0, 1);
       x = x * (1 - amount) + clipped * amount;
     }
     if (fx.resonanceSuppressorEnabled) {
-      const centers = [180, 320, 560, 950, 1600, 2700, 4500, 7200, 10500];
-      const sensitivity = get("resonanceSuppressorSensitivity");
+      const centers = RESONANCE_CENTERS;
+      const sensitivity = this.getParam("resonanceSuppressorSensitivity", timeSec, values);
       let reduction = 0;
       for (let i = 0; i < centers.length; i++) {
         const band = biquad(ch, "resonance" + i, x, "bandpass", centers[i], 5.5, sr);
-        const env = envelope(ch, "resonanceEnv" + i, band, 4, get("resonanceSuppressorReleaseMs"), sr);
+        const env = envelope(ch, "resonanceEnv" + i, band, 4, this.getParam("resonanceSuppressorReleaseMs", timeSec, values), sr);
         const threshold = 0.012 + sensitivity * 0.09;
         const over = clamp((env - threshold) / (threshold * 2.2), 0, 1);
-        reduction += band * over * (1 - dbGain(-get("resonanceSuppressorRangeDb"))) * 0.18;
+        reduction += band * over * (1 - dbGain(-this.getParam("resonanceSuppressorRangeDb", timeSec, values))) * 0.18;
       }
       x -= reduction;
     }
@@ -547,8 +565,8 @@ class CadenceAdvancedFxProcessor extends AudioWorkletProcessor {
       const bands = [low, midLow - low, hiLow - midLow, x - hiLow];
       let sum = 0;
       for (let b = 0; b < 4; b++) {
-        const env = envelope(ch, "spectralGate" + b, bands[b], get("spectralGateAttackMs"), get("spectralGateReleaseMs"), sr);
-        const target = env >= dbGain(get("spectralGateThresholdDb")) ? 1 : dbGain(-get("spectralGateReductionDb"));
+        const env = envelope(ch, "spectralGate" + b, bands[b], this.getParam("spectralGateAttackMs", timeSec, values), this.getParam("spectralGateReleaseMs", timeSec, values), sr);
+        const target = env >= dbGain(this.getParam("spectralGateThresholdDb", timeSec, values)) ? 1 : dbGain(-this.getParam("spectralGateReductionDb", timeSec, values));
         const old = ch.env["spectralGain" + b] ?? 1;
         const gain = old + (target - old) * (target > old ? 0.06 : 0.004);
         ch.env["spectralGain" + b] = gain;
@@ -557,48 +575,48 @@ class CadenceAdvancedFxProcessor extends AudioWorkletProcessor {
       x = sum;
     }
     if (fx.phaseRotatorEnabled) {
-      const stages = Math.round(clamp(get("phaseRotatorStages"), 1, 8));
+      const stages = Math.round(clamp(this.getParam("phaseRotatorStages", timeSec, values), 1, 8));
       for (let i = 0; i < stages; i++) {
-        x = biquad(ch, "phaseRotator" + i, x, "allpass", get("phaseRotatorFrequencyHz"), 0.7, sr);
+        x = biquad(ch, "phaseRotator" + i, x, "allpass", this.getParam("phaseRotatorFrequencyHz", timeSec, values), 0.7, sr);
       }
     }
     if (fx.softClipSaturationEnabled) {
-      const threshold = dbGain(get("softClipThresholdDb"));
-      const amount = wet("softClipMix");
+      const threshold = dbGain(this.getParam("softClipThresholdDb", timeSec, values));
+      const amount = clamp(this.getParam("softClipMix", timeSec, values), 0, 1);
       if (Math.abs(x) > threshold) {
-        const shaped = softClip(x / threshold, 1 + get("softClipDrive") * 3) * threshold;
+        const shaped = softClip(x / threshold, 1 + this.getParam("softClipDrive", timeSec, values) * 3) * threshold;
         x = x * (1 - amount) + shaped * amount;
       }
     }
     if (fx.multiModeFilterSweepEnabled) {
-      const phase = 0.5 + 0.5 * Math.sin(timeSec * TAU * get("multiModeFilterRateHz"));
-      const start = Math.max(25, get("multiModeFilterStartHz"));
-      const end = Math.max(25, get("multiModeFilterEndHz"));
+      const phase = 0.5 + 0.5 * Math.sin(timeSec * TAU * this.getParam("multiModeFilterRateHz", timeSec, values));
+      const start = Math.max(25, this.getParam("multiModeFilterStartHz", timeSec, values));
+      const end = Math.max(25, this.getParam("multiModeFilterEndHz", timeSec, values));
       const cutoff = Math.exp(Math.log(start) * (1 - phase) + Math.log(end) * phase);
       const type = fx.multiModeFilterType === "highpass" ? "highpass"
         : fx.multiModeFilterType === "bandpass" ? "bandpass" : "lowpass";
-      const filtered = biquad(ch, "multiModeSweep", x, type, cutoff, get("multiModeFilterResonance"), sr);
-      const amount = wet("multiModeFilterMix");
+      const filtered = biquad(ch, "multiModeSweep", x, type, cutoff, this.getParam("multiModeFilterResonance", timeSec, values), sr);
+      const amount = clamp(this.getParam("multiModeFilterMix", timeSec, values), 0, 1);
       x = x * (1 - amount) + filtered * amount;
     }
     if (fx.harmonicEnhancerEnabled) {
-      const high = onePoleHigh(ch, "airBand", x, get("harmonicEnhancerCrossoverHz"), sr);
-      const lift = dbGain(get("harmonicEnhancerAirDb"));
-      const enhanced = high * lift + Math.tanh(high * (1 + get("harmonicEnhancerDrive") * 5)) * get("harmonicEnhancerDrive") * 0.4;
-      const amount = wet("harmonicEnhancerMix");
+      const high = onePoleHigh(ch, "airBand", x, this.getParam("harmonicEnhancerCrossoverHz", timeSec, values), sr);
+      const lift = dbGain(this.getParam("harmonicEnhancerAirDb", timeSec, values));
+      const enhanced = high * lift + Math.tanh(high * (1 + this.getParam("harmonicEnhancerDrive", timeSec, values) * 5)) * this.getParam("harmonicEnhancerDrive", timeSec, values) * 0.4;
+      const amount = clamp(this.getParam("harmonicEnhancerMix", timeSec, values), 0, 1);
       x = x * (1 - amount) + (x - high + enhanced) * amount;
     }
     if (fx.dynamicTransientShaperEnabled) {
       const fast = envelope(ch, "dynTransientFast", x, 2, 22, sr);
       const slow = envelope(ch, "dynTransientSlow", x, 60, 180, sr);
       const transient = clamp((fast - slow) / Math.max(0.01, slow + 0.01), -1, 1);
-      const sensitivity = get("dynamicTransientShaperSensitivity");
+      const sensitivity = this.getParam("dynamicTransientShaperSensitivity", timeSec, values);
       const smooth = ch.env.dynTransientGain ?? 1;
-      const target = clamp(1 + get("dynamicTransientShaperAttack") * transient * sensitivity
-        + get("dynamicTransientShaperSustain") * clamp(slow * 2, 0, 1), 0.1, 2.2);
+      const target = clamp(1 + this.getParam("dynamicTransientShaperAttack", timeSec, values) * transient * sensitivity
+        + this.getParam("dynamicTransientShaperSustain", timeSec, values) * clamp(slow * 2, 0, 1), 0.1, 2.2);
       const gain = smooth + (target - smooth) * (0.002 + sensitivity * 0.025);
       ch.env.dynTransientGain = gain;
-      const amount = wet("dynamicTransientShaperMix");
+      const amount = clamp(this.getParam("dynamicTransientShaperMix", timeSec, values), 0, 1);
       x *= 1 - amount + gain * amount;
     }
 
@@ -622,9 +640,10 @@ class CadenceAdvancedFxProcessor extends AudioWorkletProcessor {
     }
     for (let i = 0; i < frames; i++) {
       const timeSec = this.transportTime + i / sr;
-      const overrides = Object.create(null);
-      for (const key of Object.keys(this.automation)) {
-        if (AUTOMATION_RANGES[key]) overrides[key] = this.value(key, timeSec);
+      const overrides = this.automationOverrides;
+      for (let k = 0; k < this.automationKeys.length; k++) {
+        const key = this.automationKeys[k];
+        overrides[key] = this.value(key, timeSec);
       }
       let l = this.processChannel(leftIn[i] || 0, 0, timeSec, overrides);
       let r = this.processChannel(rightIn ? (rightIn[i] || 0) : l, 1, timeSec, overrides);
