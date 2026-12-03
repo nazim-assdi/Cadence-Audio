@@ -1,13 +1,13 @@
 import type { AdvancedFxState } from '../types/daw';
 import { processPsolaTimeAndPitch, evaluateAnalogCircuitSample } from './analogWdfAndVocoder';
 
-function makeAbsCurve(size = 2048): Float32Array {
+function makeAbsCurve(size = 2048): Float32Array<ArrayBuffer> {
   const curve = new Float32Array(size);
   for (let i = 0; i < size; i++) curve[i] = Math.abs((i / (size - 1)) * 2 - 1);
   return curve;
 }
 
-function makeQuantizeCurve(bits: number, size = 4096): Float32Array {
+function makeQuantizeCurve(bits: number, size = 4096): Float32Array<ArrayBuffer> {
   const curve = new Float32Array(size);
   const levels = Math.max(2, Math.pow(2, Math.min(16, Math.max(2, Math.round(bits)))) / 2);
   for (let i = 0; i < size; i++) {
@@ -17,7 +17,7 @@ function makeQuantizeCurve(bits: number, size = 4096): Float32Array {
   return curve;
 }
 
-function makeTubeCurve(drive: number, size = 2048): Float32Array {
+function makeTubeCurve(drive: number, size = 2048): Float32Array<ArrayBuffer> {
   const curve = new Float32Array(size);
   const state = { prevOut: 0, flux: 0 };
   for (let i = 0; i < size; i++) {
