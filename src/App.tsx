@@ -1266,7 +1266,7 @@ export default function App() {
               const nextSrcId = `src-psola-${Date.now()}`;
               audioEngine.registerSourceBuffer(nextSrcId, buffer);
               setSources({ ...audioEngine.getAllSources() });
-              setProject((prev) => ({
+              commitProject((prev) => ({
                 ...prev,
                 tracks: prev.tracks.map((t) =>
                   t.id === trackId
