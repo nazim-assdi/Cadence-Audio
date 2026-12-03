@@ -155,20 +155,20 @@ export function TimelineCanvas({
     ctx.scale(dpr, dpr);
 
     // 1. Background
-    ctx.fillStyle = '#F1EFE8';
+    ctx.fillStyle = '#242720';
     ctx.fillRect(0, 0, canvasWidth, totalHeight);
 
     // 2. Ruler background
-    ctx.fillStyle = '#E8E3D9';
+    ctx.fillStyle = '#30342D';
     ctx.fillRect(0, 0, canvasWidth, RULER_HEIGHT);
 
     // Loop region highlight on ruler
     if (loopEnabled && loopEndSec > loopStartSec) {
       const lx = loopStartSec * zoomPxPerSec;
       const lw = (loopEndSec - loopStartSec) * zoomPxPerSec;
-      ctx.fillStyle = 'rgba(169, 101, 45, 0.14)';
+      ctx.fillStyle = 'rgba(208, 154, 100, 0.17)';
       ctx.fillRect(lx, 0, lw, RULER_HEIGHT);
-      ctx.fillStyle = '#A9652D';
+      ctx.fillStyle = '#D09A64';
       ctx.fillRect(lx, 0, lw, 3);
     }
 
@@ -182,7 +182,7 @@ export function TimelineCanvas({
       const x = Math.round(b * beatSec * zoomPxPerSec) + 0.5;
       const isBar = b % timeSigNum === 0;
 
-      ctx.strokeStyle = isBar ? 'rgba(83,78,65,0.18)' : 'rgba(83,78,65,0.07)';
+      ctx.strokeStyle = isBar ? 'rgba(232,228,215,0.16)' : 'rgba(232,228,215,0.06)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(x, isBar ? 0 : RULER_HEIGHT * 0.6);
@@ -191,13 +191,13 @@ export function TimelineCanvas({
 
       if (isBar) {
         const barNum = Math.floor(b / timeSigNum) + 1;
-        ctx.fillStyle = '#697066';
+        ctx.fillStyle = '#B8B7AA';
         ctx.fillText(`${barNum}`, x + 5, RULER_HEIGHT / 2 + 1);
       }
     }
 
     // Ruler bottom hairline
-    ctx.strokeStyle = 'rgba(83,78,65,0.16)';
+    ctx.strokeStyle = 'rgba(232,228,215,0.14)';
     ctx.beginPath();
     ctx.moveTo(0, RULER_HEIGHT + 0.5);
     ctx.lineTo(canvasWidth, RULER_HEIGHT + 0.5);
@@ -210,7 +210,7 @@ export function TimelineCanvas({
       const isSelTrack = track.id === selectedTrackId;
 
       // Track lane tint
-      ctx.fillStyle = isSelTrack ? 'rgba(169,101,45,0.055)' : 'transparent';
+      ctx.fillStyle = isSelTrack ? 'rgba(208,154,100,0.075)' : 'transparent';
       ctx.fillRect(0, yCursor, canvasWidth, BASE_TRACK_HEIGHT);
 
       // Draw Clips
@@ -224,7 +224,7 @@ export function TimelineCanvas({
         const isSelClip = clip.id === selectedClipId;
 
         // Clip body
-        ctx.fillStyle = '#F9F7F1';
+        ctx.fillStyle = '#34382F';
         ctx.fillRect(cx, cy, cw, ch);
 
         // Clip header strip
@@ -234,7 +234,7 @@ export function TimelineCanvas({
         ctx.globalAlpha = 1;
 
         // Clip title
-        ctx.fillStyle = '#E2DDD2';
+        ctx.fillStyle = '#252921';
         ctx.font = '600 11px "Manrope", sans-serif';
         ctx.save();
         ctx.beginPath();
@@ -279,7 +279,7 @@ export function TimelineCanvas({
         // Fade-In curve overlay
         if (clip.fadeInSec > 0.01) {
           const fw = Math.min(cw, clip.fadeInSec * zoomPxPerSec);
-          ctx.strokeStyle = 'rgba(75,73,63,0.62)';
+          ctx.strokeStyle = 'rgba(238,233,221,0.72)';
           ctx.lineWidth = 1.5;
           ctx.beginPath();
           for (let s = 0; s <= 16; s++) {
@@ -296,7 +296,7 @@ export function TimelineCanvas({
         if (clip.fadeOutSec > 0.01) {
           const fw = Math.min(cw, clip.fadeOutSec * zoomPxPerSec);
           const fStart = cx + cw - fw;
-          ctx.strokeStyle = 'rgba(75,73,63,0.62)';
+          ctx.strokeStyle = 'rgba(238,233,221,0.72)';
           ctx.lineWidth = 1.5;
           ctx.beginPath();
           for (let s = 0; s <= 16; s++) {
@@ -320,9 +320,9 @@ export function TimelineCanvas({
           if (overlapEnd > overlapStart + 0.02) {
             const ox = overlapStart * zoomPxPerSec;
             const ow = (overlapEnd - overlapStart) * zoomPxPerSec;
-            ctx.fillStyle = 'rgba(169,101,45,0.16)';
+            ctx.fillStyle = 'rgba(208,154,100,0.18)';
             ctx.fillRect(ox, cy + 18, ow, ch - 18);
-            ctx.strokeStyle = '#A9652D';
+            ctx.strokeStyle = '#D09A64';
             ctx.lineWidth = 1;
             ctx.beginPath();
             ctx.moveTo(ox, cy + ch);
@@ -334,7 +334,7 @@ export function TimelineCanvas({
         }
 
         // Clip border
-        ctx.strokeStyle = isSelClip ? '#A9652D' : 'rgba(83,78,65,0.2)';
+        ctx.strokeStyle = isSelClip ? '#D09A64' : 'rgba(232,228,215,0.19)';
         ctx.lineWidth = isSelClip ? 2 : 1;
         ctx.strokeRect(cx + 0.5, cy + 0.5, cw - 1, ch - 1);
       }
@@ -342,7 +342,7 @@ export function TimelineCanvas({
       // Automation Lane
       if (track.showAutomation) {
         const autoTop = yCursor + BASE_TRACK_HEIGHT;
-        ctx.fillStyle = '#E8E3D9';
+        ctx.fillStyle = '#30342D';
         ctx.fillRect(0, autoTop, canvasWidth, AUTO_LANE_HEIGHT);
 
         const points = [...(track.automation[track.activeAutomationParam] ?? [])].sort(
@@ -350,7 +350,7 @@ export function TimelineCanvas({
         );
 
         if (points.length > 0) {
-          ctx.strokeStyle = '#A9652D';
+          ctx.strokeStyle = '#D09A64';
           ctx.lineWidth = 1.75;
           ctx.beginPath();
           points.forEach((pt, idx) => {
@@ -371,11 +371,11 @@ export function TimelineCanvas({
           for (const pt of points) {
             const px = pt.timeSec * zoomPxPerSec;
             const py = autoTop + (1 - pt.value) * (AUTO_LANE_HEIGHT - 12) + 6;
-            ctx.fillStyle = '#C9874B';
+            ctx.fillStyle = '#D8A46E';
             ctx.beginPath();
             ctx.arc(px, py, 4, 0, Math.PI * 2);
             ctx.fill();
-            ctx.strokeStyle = '#E2DDD2';
+            ctx.strokeStyle = '#252921';
             ctx.lineWidth = 1;
             ctx.stroke();
           }
@@ -394,14 +394,14 @@ export function TimelineCanvas({
 
     // 4. Playhead line & cap
     const playX = playheadSec * zoomPxPerSec;
-    ctx.strokeStyle = '#A9652D';
+    ctx.strokeStyle = '#D09A64';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(playX + 0.5, 0);
     ctx.lineTo(playX + 0.5, totalHeight);
     ctx.stroke();
 
-    ctx.fillStyle = '#A9652D';
+    ctx.fillStyle = '#D09A64';
     ctx.beginPath();
     ctx.moveTo(playX - 6, 0);
     ctx.lineTo(playX + 6, 0);
@@ -612,7 +612,7 @@ export function TimelineCanvas({
   }
 
   return (
-    <div className="flex-1 min-w-0 flex flex-col bg-[#F1EFE8]">
+    <div className="flex-1 min-w-0 flex flex-col bg-[#242720]">
       <div ref={containerRef} className="flex-1 overflow-auto relative">
         <canvas
           ref={canvasRef}
@@ -647,7 +647,7 @@ export function TimelineCanvas({
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
-                <label htmlFor="clip-gain" className="text-[#697066]">
+                <label htmlFor="clip-gain" className="text-[#B8B7AA]">
                   Gain
                 </label>
                 <input
@@ -668,7 +668,7 @@ export function TimelineCanvas({
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
-                <label htmlFor="clip-stretch" className="text-[#697066]">
+                <label htmlFor="clip-stretch" className="text-[#B8B7AA]">
                   Stretch
                 </label>
                 <input
@@ -689,7 +689,7 @@ export function TimelineCanvas({
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
-                <label htmlFor="clip-pitch" className="text-[#697066]">
+                <label htmlFor="clip-pitch" className="text-[#B8B7AA]">
                   Pitch
                 </label>
                 <input
@@ -710,7 +710,7 @@ export function TimelineCanvas({
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
-                <label htmlFor="clip-fadein" className="text-[#697066]">
+                <label htmlFor="clip-fadein" className="text-[#B8B7AA]">
                   Fade In
                 </label>
                 <input
@@ -744,7 +744,7 @@ export function TimelineCanvas({
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
-                <label htmlFor="clip-fadeout" className="text-[#697066]">
+                <label htmlFor="clip-fadeout" className="text-[#B8B7AA]">
                   Fade Out
                 </label>
                 <input
@@ -784,7 +784,7 @@ export function TimelineCanvas({
                 onClick={() =>
                   onNormalizeClip(selectedClipInfo!.track.id, selectedClipInfo!.clip.id)
                 }
-                className="flex items-center gap-1 px-2 py-1 text-xs font-medium bg-[#1F242F] border border-white/[0.08] rounded hover:border-amber-500/40 hover:text-[#A9652D] whitespace-nowrap"
+                className="flex items-center gap-1 px-2 py-1 text-xs font-medium bg-[#1F242F] border border-white/[0.08] rounded hover:border-amber-500/40 hover:text-[#D09A64] whitespace-nowrap"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>Normalize</span>
@@ -797,7 +797,7 @@ export function TimelineCanvas({
                 }
                 className={`flex items-center gap-1 px-2 py-1 text-xs font-medium border rounded whitespace-nowrap transition-colors ${
                   selectedClipInfo.clip.reversed
-                    ? 'bg-amber-500/20 border-amber-500/40 text-[#A9652D]'
+                    ? 'bg-amber-500/20 border-amber-500/40 text-[#D09A64]'
                     : 'bg-[#1F242F] border-white/[0.08] hover:border-amber-500/40'
                 }`}
               >
@@ -838,7 +838,7 @@ export function TimelineCanvas({
                   onDuplicateClip(selectedClipInfo!.track.id, selectedClipInfo!.clip.id)
                 }
                 aria-label="Duplicate Clip"
-                className="p-1.5 text-[#697066] hover:text-[#E6E8EC] bg-[#1F242F] border border-white/[0.08] rounded"
+                className="p-1.5 text-[#B8B7AA] hover:text-[#E6E8EC] bg-[#1F242F] border border-white/[0.08] rounded"
               >
                 <Copy className="w-3.5 h-3.5" />
               </button>
