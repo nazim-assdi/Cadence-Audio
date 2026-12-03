@@ -183,7 +183,7 @@ export function denoiseAudioBuffer(
   });
   for (let channel = 0; channel < input.numberOfChannels; channel++) {
     const processed = reduceSpectralNoise(input.getChannelData(channel), input.sampleRate, options);
-    output.copyToChannel(processed, channel);
+    output.copyToChannel(new Float32Array(processed), channel);
   }
   return output;
 }
