@@ -86,6 +86,7 @@ interface TrackAudioNodes {
   reverbSend: GainNode;
   delaySend: GainNode;
   analyser: AnalyserNode;
+  advancedFxNode: AudioWorkletNode | null;
 }
 
 function makeWdfSaturationCurve(
@@ -123,6 +124,8 @@ export class StudioAudioEngine {
   private sources: Record<string, AudioBuffer> = {};
   private activeNodes: ActivePlaybackNode[] = [];
   private trackNodes: Map<string, TrackAudioNodes> = new Map();
+  private advancedFxModulePromise: Promise<boolean> | null = null;
+  private advancedFxRealtimeReady = false;
 
   private masterGain: GainNode | null = null;
   private masterLimiter: DynamicsCompressorNode | null = null;
@@ -551,6 +554,7 @@ export class StudioAudioEngine {
       reverbSend,
       delaySend,
       analyser,
+      advancedFxNode: null,
     };
     this.trackNodes.set(track.id, nodes);
     return nodes;
@@ -780,7 +784,69 @@ export class StudioAudioEngine {
         now,
         0.015
       );
+      if (nodes.advancedFxNode) {
+        nodes.advancedFxNode.port.postMessage({
+          type: 'config',
+          fx: track.fx.advanced,
+          automation: track.fxAutomation ?? {},
+          bpm: project.bpm,
+        });
+      }
     }
+    void this.ensureAdvancedFxWorklets(project);
+  }
+
+  public getAdvancedFxRealtimeReady(): boolean {
+    return this.advancedFxRealtimeReady;
+  }
+
+  private async ensureAdvancedFxWorklets(project: DawProject): Promise<boolean> {
+    const ctx = this.ctx;
+    if (!ctx || !ctx.audioWorklet || typeof AudioWorkletNode === 'undefined') return false;
+    if (!this.advancedFxModulePromise) {
+      const moduleUrl = new URL('./cadence-advanced-fx-worklet.js', window.location.href).toString();
+      this.advancedFxModulePromise = ctx.audioWorklet.addModule(moduleUrl)
+        .then(() => true)
+        .catch((error) => {
+          console.warn('Cadence Advanced FX realtime worklet unavailable; clip rendering remains available.', error);
+          return false;
+        });
+    }
+    const loaded = await this.advancedFxModulePromise;
+    if (!loaded || this.ctx !== ctx) return false;
+    for (const track of project.tracks) {
+      const nodes = this.getOrCreateTrackNodes(track);
+      if (!nodes.advancedFxNode) {
+        try {
+          const worklet = new AudioWorkletNode(ctx, 'cadence-advanced-fx', {
+            numberOfInputs: 1,
+            numberOfOutputs: 1,
+            outputChannelCount: [2],
+            channelCount: 2,
+            channelCountMode: 'explicit',
+            channelInterpretation: 'speakers',
+          });
+          nodes.stereoMerger.disconnect(nodes.fader);
+          nodes.stereoMerger.connect(worklet);
+          worklet.connect(nodes.fader);
+          nodes.advancedFxNode = worklet;
+          worklet.onprocessorerror = () => {
+            this.advancedFxRealtimeReady = false;
+          };
+        } catch (error) {
+          console.warn('Could not create Advanced FX worklet for track:', track.id, error);
+          continue;
+        }
+      }
+      nodes.advancedFxNode.port.postMessage({
+        type: 'config',
+        fx: track.fx.advanced,
+        automation: track.fxAutomation ?? {},
+        bpm: project.bpm,
+      });
+    }
+    this.advancedFxRealtimeReady = true;
+    return true;
   }
 
   public async play(project: DawProject, startTimeSec: number): Promise<void> {
@@ -788,6 +854,7 @@ export class StudioAudioEngine {
     if (ctx.state === 'suspended') {
       await ctx.resume();
     }
+    await this.ensureAdvancedFxWorklets(project);
     this.stopSources();
     this.syncParameters(project);
 
@@ -796,6 +863,10 @@ export class StudioAudioEngine {
     this.isPlaying = true;
     this.integratedLufsAccum = [];
     this.shortTermLufsAccum = [];
+    for (const track of project.tracks) {
+      const worklet = this.trackNodes.get(track.id)?.advancedFxNode;
+      worklet?.port.postMessage({ type: 'transport', playing: true, startTimeSec: this.playheadBaseSec });
+    }
 
     this.startMetronomeLoop(project, startTimeSec);
 
@@ -881,6 +952,9 @@ export class StudioAudioEngine {
 
   public stop(): void {
     this.isPlaying = false;
+    for (const nodes of this.trackNodes.values()) {
+      nodes.advancedFxNode?.port.postMessage({ type: 'transport', playing: false, startTimeSec: this.playheadBaseSec });
+    }
     this.stopMetronomeLoop();
     this.stopSources();
   }
