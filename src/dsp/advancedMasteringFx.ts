@@ -158,8 +158,6 @@ export function vocalFormantShiftSamples(
   const out = new Float32Array(input.length);
   for (let i = 0; i < input.length; i++) {
     const color = bands[0][i] * 1.45 + bands[1][i] * 1.15 + bands[2][i] * 0.8;
-    const originalColor = biquadBandpass(input.subarray(i, i + 1), sampleRate, sourceCenters[0], 1.7)[0] ?? 0;
-    void originalColor;
     out[i] = input[i] * (1 - wet) + (input[i] * 0.5 + color * 0.85) * wet;
   }
   return out;
@@ -187,14 +185,13 @@ export function binauralPannerSamples(
     side[i] = (left[i] - right[i]) * 0.5 * widthValue;
   }
   const farSource = pan >= 0 ? right : left;
-  const nearSource = pan >= 0 ? left : right;
   const farLow = lowpass(farSource.subarray(0, length), sampleRate, farCutoff);
   const outL = new Float32Array(length);
   const outR = new Float32Array(length);
   for (let i = 0; i < length; i++) {
     let l = mid[i] + side[i];
     let r = mid[i] - side[i];
-    const delayed = interpolate(pan >= 0 ? farLow : left, i - delaySamples);
+    const delayed = interpolate(farLow, i - delaySamples);
     if (pan >= 0) r = delayed * farGain;
     else l = delayed * farGain;
     const panGainL = Math.sqrt((1 - pan) * 0.5) * 1.4142;
@@ -204,7 +201,6 @@ export function binauralPannerSamples(
     outL[i] = left[i] * (1 - wet) + targetL * wet;
     outR[i] = right[i] * (1 - wet) + targetR * wet;
   }
-  void nearSource;
   return { left: outL, right: outR };
 }
 
