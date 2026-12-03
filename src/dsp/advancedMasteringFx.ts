@@ -384,8 +384,10 @@ export function crossfeedStereoSamples(
   const outL = new Float32Array(length);
   const outR = new Float32Array(length);
   for (let i = 0; i < length; i++) {
-    outL[i] = left[i] * (1 - wet) + (left[i] + interpolate(lowR, i - delay) * wet) / (1 + wet);
-    outR[i] = right[i] * (1 - wet) + (right[i] + interpolate(lowL, i - delay) * wet) / (1 + wet);
+    const crossL = interpolate(lowR, i - delay);
+    const crossR = interpolate(lowL, i - delay);
+    outL[i] = left[i] * (1 - wet * 0.35) + crossL * wet * 0.35;
+    outR[i] = right[i] * (1 - wet * 0.35) + crossR * wet * 0.35;
   }
   return { left: outL, right: outR };
 }
