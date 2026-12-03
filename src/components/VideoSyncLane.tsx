@@ -69,11 +69,11 @@ export function VideoSyncLane({
     }
 
     const palettes = [
-      ['#101827', '#1E293B'],
-      ['#181326', '#2E1F47'],
-      ['#0F2027', '#203A43'],
-      ['#1F1512', '#3B231A'],
-      ['#121C18', '#1F352C'],
+      ['#DDE5E8', '#C7D5DA'],
+      ['#E3DDE9', '#D4CADD'],
+      ['#D8E5E2', '#C2D6D1'],
+      ['#E8DED3', '#D9C5B5'],
+      ['#DCE5D8', '#C7D5C0'],
     ];
     const [c1, c2] = palettes[sceneIdx % palettes.length];
     const grad = ctx.createLinearGradient(0, 0, w, h);
@@ -84,21 +84,21 @@ export function VideoSyncLane({
 
     // Moving visual cue element synced to frame count
     const phase = (t * 0.4) % 1;
-    ctx.strokeStyle = 'rgba(245, 158, 11, 0.55)';
+    ctx.strokeStyle = 'rgba(169, 101, 45, 0.58)';
     ctx.lineWidth = 1.5;
     ctx.strokeRect(18 + phase * (w - 86), 14, 52, h - 28);
 
     // Flash frame indicator near hitpoint
     const nearHit = sorted.find((hp) => Math.abs(hp.timeSec - t) < 0.14);
     if (nearHit) {
-      ctx.fillStyle = 'rgba(245, 158, 11, 0.25)';
+      ctx.fillStyle = 'rgba(169, 101, 45, 0.16)';
       ctx.fillRect(0, 0, w, h);
     }
 
-    ctx.fillStyle = '#E5E7EB';
+    ctx.fillStyle = '#465047';
     ctx.font = '600 10px "JetBrains Mono", monospace';
     ctx.fillText(`SCENE 0${sceneIdx + 1}`, 8, 14);
-    ctx.fillStyle = '#F59E0B';
+    ctx.fillStyle = '#A9652D';
     ctx.fillText(`F:${currentFrame}`, w - 52, h - 8);
   }, [playheadSec, videoTrack.visible, videoTrack.videoUrl, videoTrack.offsetSec, videoTrack.hitpoints, currentFrame]);
 
