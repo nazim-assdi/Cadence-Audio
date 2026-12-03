@@ -60,25 +60,6 @@ function applyBitDepthAndSampleRate(buffer: AudioBuffer, bits: number, targetRat
   }
 }
 
-function applySubBass(buffer: AudioBuffer, frequency: number, amount: number): void {
-  if (amount <= 0) return;
-  const sr = buffer.sampleRate;
-  const channels = Array.from({ length: buffer.numberOfChannels }, (_, ch) => buffer.getChannelData(ch));
-  let low = 0;
-  let phase = 0;
-  const coeff = Math.exp(-2 * Math.PI * 120 / sr);
-  for (let i = 0; i < buffer.length; i++) {
-    let mono = 0;
-    for (const channel of channels) mono += channel[i] / channels.length;
-    low = coeff * low + (1 - coeff) * mono;
-    const envelope = Math.min(1, Math.abs(low) * 3.5);
-    const sub = Math.sin(phase) * envelope * amount;
-    phase += (2 * Math.PI * frequency) / sr;
-    if (phase >= Math.PI * 2) phase -= Math.PI * 2;
-    for (const channel of channels) channel[i] = Math.max(-1, Math.min(1, channel[i] + sub));
-  }
-}
-
 function applyRingMod(buffer: AudioBuffer, frequency: number, mix: number): void {
   if (mix <= 0) return;
   const sr = buffer.sampleRate;
@@ -226,7 +207,7 @@ export async function renderAdvancedFxBuffer(
   bpm: number
 ): Promise<AudioBuffer> {
   const sampleRate = input.sampleRate;
-  const tailSeconds = fx.multiTapEnabled ? Math.min(4, (60 / Math.max(30, bpm)) * 4.5) : 0.25;
+  const tailSeconds = fx.multiTapEnabled ? Math.min(6, (60 / Math.max(30, bpm)) * 6) : (fx.vocalDoublerEnabled || fx.vinylEnabled ? 0.12 : 0);
   const length = input.length + Math.ceil(sampleRate * tailSeconds);
   const offline = new OfflineAudioContext(2, length, sampleRate);
   const source = offline.createBufferSource();
@@ -321,6 +302,23 @@ export async function renderAdvancedFxBuffer(
     resonator.type = 'bandpass';
     resonator.frequency.value = fx.resonatorFrequencyHz;
     resonator.Q.value = fx.resonatorQ;
+    if (fx.envelopeFollowerEnabled) {
+      const detector = offline.createBiquadFilter();
+      detector.type = 'bandpass';
+      detector.frequency.value = 140;
+      const abs = offline.createWaveShaper();
+      abs.curve = makeAbsCurve();
+      const follower = offline.createBiquadFilter();
+      follower.type = 'lowpass';
+      follower.frequency.value = Math.max(2, Math.min(80, 1000 / Math.max(1, fx.envelopeFollowerReleaseMs)));
+      const attackScale = offline.createGain();
+      attackScale.gain.value = Math.max(0, fx.envelopeFollowerDepth) * fx.resonatorFrequencyHz;
+      current.connect(detector);
+      detector.connect(abs);
+      abs.connect(follower);
+      follower.connect(attackScale);
+      attackScale.connect(resonator.frequency);
+    }
     current.connect(dry);
     current.connect(resonator);
     resonator.connect(wet);
