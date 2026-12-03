@@ -14,6 +14,7 @@ import { audioEngine } from '../engine/audioEngine';
 import { denoiseAudioBuffer } from '../dsp/spectralNoiseReduction';
 import { NodePatchbayView } from './NodePatchbayView';
 import { ChromaticTunerPanel } from './ChromaticTunerPanel';
+import { AdvancedEffectsPanel } from './AdvancedEffectsPanel';
 
 interface DspEffectsRackProps {
   tracks: Track[];
@@ -38,7 +39,8 @@ type FxTab =
   | 'analog'
   | 'phaseTransient'
   | 'patchbay'
-  | 'tuner';
+  | 'tuner'
+  | 'advanced';
 
 const FX_TABS: { id: FxTab; label: string }[] = [
   { id: 'eq', label: '8-Band EQ' },
@@ -50,6 +52,7 @@ const FX_TABS: { id: FxTab; label: string }[] = [
   { id: 'phaseTransient', label: 'Phase & Transients' },
   { id: 'patchbay', label: 'Patchbay & VST3' },
   { id: 'tuner', label: 'Chromatic Tuner' },
+  { id: 'advanced', label: 'Advanced FX · 16' },
 ];
 
 function freqToX(freq: number, width: number): number {
@@ -2037,6 +2040,50 @@ export function DspEffectsRack({
 
         {activeTab === 'tuner' && (
           <ChromaticTunerPanel track={track} sources={sources} />
+        )}
+
+        {activeTab === 'advanced' && (
+          <AdvancedEffectsPanel
+            value={fx.advanced}
+            onChange={(patch) => onUpdateTrackFx(track.id, (prev) => ({
+              ...prev,
+              advanced: { ...prev.advanced, ...patch },
+            }))}
+            onRenderHarmonizer={() => {
+              const clip = track.clips.find((item) => item.id === selectedClipId) ?? track.clips[0];
+              const buffer = clip ? sources[clip.sourceId] : undefined;
+              if (!clip || !buffer) {
+                setDspStatusMsg('Select a clip with decoded audio before rendering a harmony layer.');
+                return;
+              }
+              const harmonyChannels = Array.from({ length: buffer.numberOfChannels }, (_, channel) =>
+                processPsolaTimeAndPitch(
+                  buffer.getChannelData(channel),
+                  1,
+                  fx.advanced.harmonizerSemitones,
+                  true
+                )
+              );
+              const output = new AudioBuffer({
+                numberOfChannels: buffer.numberOfChannels,
+                length: buffer.length,
+                sampleRate: buffer.sampleRate,
+              });
+              for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
+                const dry = buffer.getChannelData(channel);
+                const wet = harmonyChannels[channel];
+                const target = output.getChannelData(channel);
+                for (let i = 0; i < target.length; i++) {
+                  target[i] = Math.max(-1, Math.min(1,
+                    (dry[i] * (1 - fx.advanced.harmonizerMix) + (wet[i] ?? 0) * fx.advanced.harmonizerMix) /
+                    Math.max(1, fx.advanced.harmonizerMix + (1 - fx.advanced.harmonizerMix))
+                  ));
+                }
+              }
+              onReplaceClipBuffer(track.id, clip.id, output, '_Harmony');
+              setDspStatusMsg(`Rendered ${fx.advanced.harmonizerSemitones} semitone harmony to ${clip.name}.`);
+            }}
+          />
         )}
       </div>
     </section>
