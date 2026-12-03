@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import type { AdvancedFxState } from '../types/daw';
 
 interface AdvancedEffectsPanelProps {
@@ -70,7 +71,7 @@ function Card({
   subtitle: string;
   enabled: boolean;
   onToggle: (next: boolean) => void;
-  children: React.ReactNode;
+  children: ReactNode;
 }) {
   return (
     <section className="rounded-lg border border-white/[0.08] bg-[#13161D] p-4 space-y-3 min-w-0">
@@ -176,7 +177,7 @@ export function AdvancedEffectsPanel({ value: fx, onChange, onRenderHarmonizer, 
             <Slider label="Depth" value={fx.tremoloDepth} min={0} max={1} step={0.01} onChange={(v) => onChange({ tremoloDepth: v })} />
           </Card>
 
-          <Card title="6 · Bitcrusher / Downsampler" subtitle="Quantization depth is applied in the live graph; sample-rate reduction is exposed for the dedicated worklet stage." enabled={fx.bitcrusherEnabled} onToggle={(v) => onChange({ bitcrusherEnabled: v })}>
+          <Card title="6 · Bitcrusher / Downsampler" subtitle="Offline sample-hold reduction and bit-depth quantization are both applied when rendered." enabled={fx.bitcrusherEnabled} onToggle={(v) => onChange({ bitcrusherEnabled: v })}>
             <Slider label="Bit depth" value={fx.bitcrusherBits} min={2} max={16} step={1} unit=" bit" onChange={(v) => onChange({ bitcrusherBits: v })} />
             <Slider label="Target sample rate" value={fx.bitcrusherSampleRate} min={2000} max={48000} step={250} unit=" Hz" onChange={(v) => onChange({ bitcrusherSampleRate: v })} />
           </Card>
