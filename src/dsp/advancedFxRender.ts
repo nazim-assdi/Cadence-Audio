@@ -1,5 +1,13 @@
 import type { AdvancedFxState } from '../types/daw';
-import { processPsolaTimeAndPitch, evaluateAnalogCircuitSample } from './analogWdfAndVocoder';
+import { processPsolaTimeAndPitch, processTransientShaper, evaluateAnalogCircuitSample } from './analogWdfAndVocoder';
+import {
+  combFilterSamples,
+  frequencyShiftSamples,
+  gateExpanderSamples,
+  hardTuneSamples,
+  midSideProcessSamples,
+  transientGateSamples,
+} from './advancedCreativeFx';
 
 function makeAbsCurve(size = 2048): Float32Array<ArrayBuffer> {
   const curve = new Float32Array(size);
@@ -198,6 +206,260 @@ function applyHarmonizer(buffer: AudioBuffer, semitones: number, mix: number): v
     const shifted = processPsolaTimeAndPitch(dry, 1, semitones, true);
     const length = Math.min(dry.length, shifted.length);
     for (let i = 0; i < length; i++) dry[i] = dry[i] * (1 - mix) + shifted[i] * mix;
+  }
+}
+
+function blendInto(target: Float32Array, processed: Float32Array, mix: number): void {
+  const amount = Math.max(0, Math.min(1, mix));
+  const length = Math.min(target.length, processed.length);
+  for (let i = 0; i < length; i++) target[i] = target[i] * (1 - amount) + processed[i] * amount;
+}
+
+function applyTalkboxColor(buffer: AudioBuffer, formant: number, mix: number): void {
+  const t = Math.max(0, Math.min(1, formant));
+  const centers = [260 + t * 480, 720 + t * 1150, 2200 + t * 950];
+  const gains = [0.75, 0.95, 0.55];
+  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+    const data = buffer.getChannelData(ch);
+    const dry = new Float32Array(data);
+    const sum = new Float32Array(data.length);
+    for (let band = 0; band < centers.length; band++) {
+      const fc = Math.min(buffer.sampleRate * 0.42, centers[band]);
+      const omega = 2 * Math.PI * fc / buffer.sampleRate;
+      const alpha = Math.sin(omega) / (2 * (band === 2 ? 2.8 : 3.4));
+      const a0 = 1 + alpha;
+      const a1 = -2 * Math.cos(omega);
+      const a2 = 1 - alpha;
+      const b0 = alpha;
+      const b2 = -alpha;
+      let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+      for (let i = 0; i < data.length; i++) {
+        const x = dry[i];
+        const y = (b0 / a0) * x + (b2 / a0) * x2
+          - (a1 / a0) * y1 - (a2 / a0) * y2;
+        sum[i] += y * gains[band];
+        x2 = x1; x1 = x; y2 = y1; y1 = y;
+      }
+    }
+    for (let i = 0; i < data.length; i++) {
+      const wet = sum[i] * 1.25;
+      data[i] = Math.max(-1, Math.min(1, dry[i] * (1 - mix) + wet * mix));
+    }
+  }
+}
+
+function applyEnsemble(buffer: AudioBuffer, voices: number, rateHz: number, depthMs: number, mix: number): void {
+  const wet = Math.max(0, Math.min(1, mix));
+  if (wet <= 0) return;
+  const channels = Array.from({ length: buffer.numberOfChannels }, (_, ch) => buffer.getChannelData(ch));
+  const dry = channels.map((channel) => new Float32Array(channel));
+  const voiceCount = Math.max(2, Math.min(6, Math.round(voices)));
+  for (let ch = 0; ch < channels.length; ch++) {
+    for (let i = 0; i < channels[ch].length; i++) {
+      let sum = 0;
+      for (let voice = 0; voice < voiceCount; voice++) {
+        const phase = (2 * Math.PI * rateHz * i / buffer.sampleRate)
+          + (voice * 2 * Math.PI / voiceCount) + ch * Math.PI * 0.5;
+        const delayMs = 8 + voice * 2.8 + Math.sin(phase) * depthMs;
+        const readPos = i - Math.max(1, delayMs * buffer.sampleRate / 1000);
+        const index = Math.max(0, Math.floor(readPos));
+        const frac = Math.max(0, readPos - index);
+        const a = dry[ch][index] ?? 0;
+        const b = dry[ch][Math.min(dry[ch].length - 1, index + 1)] ?? 0;
+        sum += a + (b - a) * frac;
+      }
+      const voiceSignal = sum / voiceCount;
+      channels[ch][i] = dry[ch][i] * (1 - wet) + voiceSignal * wet;
+    }
+  }
+}
+
+function applySubBassSynth(buffer: AudioBuffer, minimumHz: number, tracking: number, mix: number): void {
+  const wet = Math.max(0, Math.min(0.6, mix));
+  if (wet <= 0) return;
+  const channels = Array.from({ length: buffer.numberOfChannels }, (_, ch) => buffer.getChannelData(ch));
+  const sr = buffer.sampleRate;
+  let previousMono = 0;
+  let previousCrossing = -1;
+  let fundamental = 82.4;
+  let phase = 0;
+  let envelope = 0;
+  let low = 0;
+  const lowCoeff = Math.exp(-2 * Math.PI * 130 / sr);
+  const envCoeff = Math.exp(-1 / (sr * 0.025));
+  const smoothing = 0.78 - Math.max(0, Math.min(1, tracking)) * 0.45;
+  for (let i = 0; i < buffer.length; i++) {
+    let mono = 0;
+    for (const channel of channels) mono += channel[i] / channels.length;
+    if (previousMono <= 0 && mono > 0) {
+      if (previousCrossing >= 0) {
+        const period = i - previousCrossing;
+        if (period > 0) {
+          const estimate = sr / period;
+          if (estimate >= Math.max(28, minimumHz) && estimate <= 330) {
+            fundamental = fundamental * smoothing + estimate * (1 - smoothing);
+          }
+        }
+      }
+      previousCrossing = i;
+    }
+    previousMono = mono;
+    low = lowCoeff * low + (1 - lowCoeff) * mono;
+    const target = Math.min(1, Math.abs(low) * 3.2);
+    envelope = envCoeff * envelope + (1 - envCoeff) * target;
+    phase += (Math.PI * fundamental) / sr;
+    if (phase >= Math.PI * 2) phase -= Math.PI * 2;
+    const sub = Math.sin(phase) * envelope * wet;
+    for (const channel of channels) channel[i] = Math.max(-1, Math.min(1, channel[i] + sub));
+  }
+}
+
+function applyFeedbackDelayNetwork(buffer: AudioBuffer, sizeMs: number, feedback: number, dampingHz: number, mix: number): void {
+  const wet = Math.max(0, Math.min(0.8, mix));
+  if (wet <= 0) return;
+  const sr = buffer.sampleRate;
+  const lengths = [0.89, 1.07, 1.23, 1.41].map((factor) =>
+    Math.max(17, Math.round(sr * sizeMs / 1000 * factor))
+  );
+  const lines = lengths.map((length) => new Float32Array(length));
+  const indexes = [0, 0, 0, 0];
+  const damping = Math.exp(-2 * Math.PI * Math.max(500, Math.min(sr * 0.45, dampingHz)) / sr);
+  const fb = Math.max(0, Math.min(0.88, feedback));
+  const channels = Array.from({ length: buffer.numberOfChannels }, (_, ch) => buffer.getChannelData(ch));
+  const lp = [0, 0, 0, 0];
+  const dry = channels.map((channel) => new Float32Array(channel));
+  for (let i = 0; i < buffer.length; i++) {
+    let input = 0;
+    for (const channel of dry) input += (channel[i] ?? 0) / dry.length;
+    const v = lines.map((line, k) => {
+      const value = line[indexes[k]];
+      lp[k] = damping * lp[k] + (1 - damping) * value;
+      return lp[k];
+    });
+    const h = [
+      (v[0] + v[1] + v[2] + v[3]) * 0.5,
+      (v[0] - v[1] + v[2] - v[3]) * 0.5,
+      (v[0] + v[1] - v[2] - v[3]) * 0.5,
+      (v[0] - v[1] - v[2] + v[3]) * 0.5,
+    ];
+    for (let k = 0; k < 4; k++) {
+      lines[k][indexes[k]] = input * 0.35 + h[k] * fb;
+      indexes[k] = (indexes[k] + 1) % lines[k].length;
+    }
+    const leftWet = (v[0] + v[1] - v[2] - v[3]) * 0.35;
+    const rightWet = (v[0] - v[1] + v[2] - v[3]) * 0.35;
+    if (channels.length === 1) channels[0][i] = dry[0][i] * (1 - wet) + (leftWet + rightWet) * 0.5 * wet;
+    else {
+      channels[0][i] = dry[0][i] * (1 - wet) + leftWet * wet;
+      channels[1][i] = dry[1][i] * (1 - wet) + rightWet * wet;
+    }
+  }
+}
+
+function applyDeBigger(buffer: AudioBuffer, frequency: number, q: number, cutDb: number): void {
+  const sr = buffer.sampleRate;
+  const omega = 2 * Math.PI * Math.max(35, Math.min(sr * 0.35, frequency)) / sr;
+  const A = Math.pow(10, -Math.max(0, Math.min(12, cutDb)) / 40);
+  const alpha = Math.sin(omega) / (2 * Math.max(0.5, q));
+  const b0 = 1 + alpha * A;
+  const b1 = -2 * Math.cos(omega);
+  const b2 = 1 - alpha * A;
+  const a0 = 1 + alpha / A;
+  const a1 = -2 * Math.cos(omega);
+  const a2 = 1 - alpha / A;
+  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+    const data = buffer.getChannelData(ch);
+    let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    for (let i = 0; i < data.length; i++) {
+      const x = data[i];
+      const y = (b0 / a0) * x + (b1 / a0) * x1 + (b2 / a0) * x2
+        - (a1 / a0) * y1 - (a2 / a0) * y2;
+      data[i] = y;
+      x2 = x1; x1 = x; y2 = y1; y1 = y;
+    }
+  }
+}
+
+function applyAutoWah(buffer: AudioBuffer, minHz: number, maxHz: number, sensitivity: number, q: number, mix: number): void {
+  const sr = buffer.sampleRate;
+  const wet = Math.max(0, Math.min(1, mix));
+  const attack = Math.exp(-1 / (sr * 0.008));
+  const release = Math.exp(-1 / (sr * 0.11));
+  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+    const data = buffer.getChannelData(ch);
+    const dry = new Float32Array(data);
+    let env = 0, ic1 = 0, ic2 = 0;
+    for (let i = 0; i < data.length; i++) {
+      const a = Math.abs(dry[i]);
+      const c = a > env ? attack : release;
+      env = c * env + (1 - c) * a;
+      const position = Math.max(0, Math.min(1, env * Math.max(0.1, sensitivity) * 5));
+      const cutoff = Math.max(80, Math.min(sr * 0.35, minHz + (maxHz - minHz) * position));
+      const g = Math.tan(Math.PI * cutoff / sr);
+      const k = 1 / Math.max(0.5, q);
+      const v1 = (ic1 + g * (dry[i] - ic2)) / (1 + g * (g + k));
+      const v2 = ic2 + g * v1;
+      ic1 = 2 * v1 - ic1;
+      ic2 = 2 * v2 - ic2;
+      const band = v1 * 2;
+      data[i] = dry[i] * (1 - wet) + band * wet;
+    }
+  }
+}
+
+function applyResonantFilter(buffer: AudioBuffer, type: 'lowpass' | 'highpass', cutoff: number, resonance: number, sweepHz: number, rateHz: number, mix: number): void {
+  const sr = buffer.sampleRate;
+  const wet = Math.max(0, Math.min(1, mix));
+  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+    const data = buffer.getChannelData(ch);
+    const dry = new Float32Array(data);
+    let ic1 = 0, ic2 = 0;
+    for (let i = 0; i < data.length; i++) {
+      const lfo = 0.5 + 0.5 * Math.sin(2 * Math.PI * rateHz * i / sr);
+      const fc = Math.max(35, Math.min(sr * 0.4, cutoff + sweepHz * lfo));
+      const g = Math.tan(Math.PI * fc / sr);
+      const k = 1 / Math.max(0.5, resonance);
+      const v1 = (ic1 + g * (dry[i] - ic2)) / (1 + g * (g + k));
+      const v2 = ic2 + g * v1;
+      ic1 = 2 * v1 - ic1;
+      ic2 = 2 * v2 - ic2;
+      const low = v2;
+      const high = dry[i] - k * v1 - low;
+      const filtered = type === 'lowpass' ? low : high;
+      data[i] = dry[i] * (1 - wet) + filtered * wet;
+    }
+  }
+}
+
+function applyTapeFlutter(buffer: AudioBuffer, amount: number, rateHz: number, drive: number, mix: number): void {
+  const sr = buffer.sampleRate;
+  const wet = Math.max(0, Math.min(1, mix));
+  const state = { prevOut: 0, flux: 0 };
+  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+    const data = buffer.getChannelData(ch);
+    const dry = new Float32Array(data);
+    for (let i = 0; i < data.length; i++) {
+      const time = i / sr;
+      const wow = Math.sin(2 * Math.PI * 0.42 * time) * amount * 0.0025;
+      const flutter = Math.sin(2 * Math.PI * rateHz * time) * amount * 0.00045;
+      const readPos = Math.max(0, Math.min(dry.length - 1, i - (wow + flutter) * sr));
+      const index = Math.floor(readPos);
+      const fraction = readPos - index;
+      const next = dry[Math.min(dry.length - 1, index + 1)];
+      const modulated = dry[index] + (next - dry[index]) * fraction;
+      const saturated = evaluateAnalogCircuitSample(modulated, drive, amount * 0.08, 'tape-hysteresis', state);
+      data[i] = dry[i] * (1 - wet) + saturated * wet;
+    }
+  }
+}
+
+function applyTransientShaperMix(buffer: AudioBuffer, attack: number, sustain: number, mix: number): void {
+  const wet = Math.max(0, Math.min(1, mix));
+  if (wet <= 0) return;
+  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+    const data = buffer.getChannelData(ch);
+    const shaped = processTransientShaper(data, buffer.sampleRate, attack, sustain);
+    blendInto(data, shaped, wet);
   }
 }
 
