@@ -5,6 +5,7 @@ interface AdvancedEffectsPanelProps {
   value: AdvancedFxState;
   onChange: (patch: Partial<AdvancedFxState>) => void;
   onRenderHarmonizer: () => void;
+  onRenderAdvanced: () => Promise<void>;
 }
 
 function Toggle({ value, onChange }: { value: boolean; onChange: (next: boolean) => void }) {
@@ -85,8 +86,10 @@ function Card({
   );
 }
 
-export function AdvancedEffectsPanel({ value: fx, onChange, onRenderHarmonizer }: AdvancedEffectsPanelProps) {
+export function AdvancedEffectsPanel({ value: fx, onChange, onRenderHarmonizer, onRenderAdvanced }: AdvancedEffectsPanelProps) {
   const [renderingHarmony, setRenderingHarmony] = useState(false);
+  const [renderingAdvanced, setRenderingAdvanced] = useState(false);
+  const [renderMessage, setRenderMessage] = useState<string | null>(null);
 
   const renderHarmony = async () => {
     setRenderingHarmony(true);
@@ -107,11 +110,33 @@ export function AdvancedEffectsPanel({ value: fx, onChange, onRenderHarmonizer }
               16 additional processors · Track level · Settings are saved inside the project
             </p>
           </div>
-          <span className="px-2.5 py-1 rounded bg-[#0E1014] border border-white/[0.08] text-[10px] text-[#9CA3AF]">
-            EXPERIMENTAL DSP
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="px-2.5 py-1 rounded bg-[#0E1014] border border-white/[0.08] text-[10px] text-[#9CA3AF]">
+              OFFLINE CLIP RENDER
+            </span>
+            <button
+              type="button"
+              disabled={renderingAdvanced}
+              onClick={async () => {
+                setRenderingAdvanced(true);
+                setRenderMessage(null);
+                try {
+                  await onRenderAdvanced();
+                  setRenderMessage('Advanced FX render completed.');
+                } catch (error) {
+                  setRenderMessage(error instanceof Error ? error.message : 'Render failed.');
+                } finally {
+                  setRenderingAdvanced(false);
+                }
+              }}
+              className="px-3 py-2 rounded bg-amber-500 text-[#111318] text-xs font-semibold disabled:opacity-50"
+            >
+              {renderingAdvanced ? 'Rendering selected clip…' : 'Render enabled FX to selected clip'}
+            </button>
+          </div>
         </div>
 
+        {renderMessage && <p role="status" className="text-xs text-emerald-300">{renderMessage}</p>}
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
           <Card title="1 · De-Plosive" subtitle="Low-frequency air bursts from P/B consonants; a variable subsonic/high-pass stage." enabled={fx.dePlosiveEnabled} onToggle={(v) => onChange({ dePlosiveEnabled: v })}>
             <Slider label="High-pass cutoff" value={fx.dePlosiveCutoffHz} min={45} max={220} step={5} unit=" Hz" onChange={(v) => onChange({ dePlosiveCutoffHz: v })} />
@@ -221,7 +246,7 @@ export function AdvancedEffectsPanel({ value: fx, onChange, onRenderHarmonizer }
           </Card>
         </div>
         <p className="text-[10px] text-[#768293] leading-relaxed">
-          Processing note: some controls are real-time modulation and dynamics; Harmonizer is rendered destructively to the selected clip. Bitcrusher sample-rate reduction is shown as a target control but requires its AudioWorklet stage before it can be called active.
+          All Advanced FX toggles and values are processed together when you render. This creates a new processed audio source for the selected clip; Undo can restore the previous project state.
         </p>
       </div>
     </div>
