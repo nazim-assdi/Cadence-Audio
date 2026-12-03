@@ -453,13 +453,19 @@ function applyTapeFlutter(buffer: AudioBuffer, amount: number, rateHz: number, d
   }
 }
 
-function applyTransientShaperMix(buffer: AudioBuffer, attack: number, sustain: number, mix: number): void {
+function applyTransientShaperMix(buffer: AudioBuffer, attack: number, sustain: number, mix: number, releaseMs: number): void {
   const wet = Math.max(0, Math.min(1, mix));
   if (wet <= 0) return;
   for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
     const data = buffer.getChannelData(ch);
     const shaped = processTransientShaper(data, buffer.sampleRate, attack, sustain);
-    blendInto(data, shaped, wet);
+    const release = Math.exp(-1 / Math.max(1, buffer.sampleRate * releaseMs / 1000));
+    let deltaEnvelope = 0;
+    for (let i = 0; i < data.length; i++) {
+      const delta = shaped[i] - data[i];
+      deltaEnvelope = release * deltaEnvelope + (1 - release) * delta;
+      data[i] = data[i] + deltaEnvelope * wet;
+    }
   }
 }
 
@@ -469,7 +475,11 @@ export async function renderAdvancedFxBuffer(
   bpm: number
 ): Promise<AudioBuffer> {
   const sampleRate = input.sampleRate;
-  const tailSeconds = fx.multiTapEnabled ? Math.min(6, (60 / Math.max(30, bpm)) * 6) : (fx.vocalDoublerEnabled || fx.vinylEnabled ? 0.12 : 0);
+  const baseTail = fx.multiTapEnabled ? Math.min(6, (60 / Math.max(30, bpm)) * 6) : (fx.vocalDoublerEnabled || fx.vinylEnabled || fx.ensembleEnabled ? 0.18 : 0);
+  const fdnTail = fx.fdnEnabled
+    ? Math.max(1, Math.min(8, (fx.fdnSizeMs / 1000) * 4 * (Math.log(0.001) / Math.log(Math.max(0.05, Math.min(0.88, fx.fdnFeedback)))))
+    : 0;
+  const tailSeconds = Math.max(baseTail, fdnTail);
   const length = input.length + Math.ceil(sampleRate * tailSeconds);
   const offline = new OfflineAudioContext(2, length, sampleRate);
   const source = offline.createBufferSource();
@@ -810,8 +820,104 @@ export async function renderAdvancedFxBuffer(
     const release = fx.envelopeShaperEnabled ? fx.envelopeShaperReleaseMs : 240;
     applyExpander(rendered, threshold, reduction, release);
   }
-  if (fx.subBassEnabled && fx.subBassMix > 0.25) {
-    // The live oscillator follower is already in the graph; cap any accumulated peaks after render.
+  if (fx.combFilterEnabled) {
+    for (let ch = 0; ch < rendered.numberOfChannels; ch++) {
+      const data = rendered.getChannelData(ch);
+      const filtered = combFilterSamples(data, sampleRate, fx.combFilterDelayMs, fx.combFilterFeedback, fx.combFilterMix);
+      data.set(filtered.subarray(0, data.length));
+    }
+  }
+  if (fx.frequencyShifterEnabled) {
+    for (let ch = 0; ch < rendered.numberOfChannels; ch++) {
+      const data = rendered.getChannelData(ch);
+      const shifted = frequencyShiftSamples(data, sampleRate, fx.frequencyShiftHz, fx.frequencyShiftMix);
+      data.set(shifted);
+    }
+  }
+  if (fx.transientModulatorEnabled) {
+    applyTransientShaperMix(rendered, fx.transientModAttack, fx.transientModSustain, fx.transientModMix, fx.transientModReleaseMs);
+  }
+  if (fx.talkboxEnabled) {
+    applyTalkboxColor(rendered, fx.talkboxFormant, fx.talkboxMix);
+  }
+  if (fx.ensembleEnabled) {
+    applyEnsemble(rendered, fx.ensembleVoices, fx.ensembleRateHz, fx.ensembleDepthMs, fx.ensembleMix);
+  }
+  if (fx.subBassSynthEnabled) {
+    applySubBassSynth(rendered, fx.subBassSynthMinHz, fx.subBassSynthTracking, fx.subBassSynthMix);
+  }
+  if (fx.transientGateEnabled) {
+    const threshold = fx.transientGateThresholdDb;
+    for (let ch = 0; ch < rendered.numberOfChannels; ch++) {
+      const data = rendered.getChannelData(ch);
+      const gated = transientGateSamples(data, sampleRate, threshold, fx.transientGateHoldMs, fx.transientGateReleaseMs);
+      data.set(gated);
+    }
+  }
+  if (fx.fdnEnabled) {
+    applyFeedbackDelayNetwork(rendered, fx.fdnSizeMs, fx.fdnFeedback, fx.fdnDampingHz, fx.fdnMix);
+  }
+  if (fx.gateExpanderEnabled) {
+    for (let ch = 0; ch < rendered.numberOfChannels; ch++) {
+      const data = rendered.getChannelData(ch);
+      const expanded = gateExpanderSamples(
+        data,
+        sampleRate,
+        fx.gateExpanderThresholdDb,
+        fx.gateExpanderRatio,
+        fx.gateExpanderRangeDb,
+        fx.gateExpanderAttackMs,
+        fx.gateExpanderReleaseMs
+      );
+      data.set(expanded);
+    }
+  }
+  if (fx.deBiggerEnabled) {
+    applyDeBigger(rendered, fx.deBiggerFrequencyHz, fx.deBiggerQ, fx.deBiggerCutDb);
+  }
+  if (fx.autoWahEnabled) {
+    applyAutoWah(rendered, fx.autoWahMinHz, fx.autoWahMaxHz, fx.autoWahSensitivity, fx.autoWahQ, fx.autoWahMix);
+  }
+  if (fx.resonantFilterEnabled) {
+    applyResonantFilter(
+      rendered,
+      fx.resonantFilterType,
+      fx.resonantFilterCutoffHz,
+      fx.resonantFilterResonance,
+      fx.resonantFilterSweepHz,
+      fx.resonantFilterRateHz,
+      fx.resonantFilterMix
+    );
+  }
+  if (fx.hardTuneEnabled) {
+    for (let ch = 0; ch < rendered.numberOfChannels; ch++) {
+      const data = rendered.getChannelData(ch);
+      const tuned = hardTuneSamples(data, sampleRate, fx.hardTuneKey, fx.hardTuneScale, fx.hardTuneSpeedMs, fx.hardTuneMix);
+      data.set(tuned);
+    }
+  }
+  if (fx.midSideProcessorEnabled && rendered.numberOfChannels > 1) {
+    const processed = midSideProcessSamples(
+      rendered.getChannelData(0),
+      rendered.getChannelData(1),
+      fx.midSideMidGainDb,
+      fx.midSideSideGainDb,
+      fx.midSideWidth
+    );
+    rendered.getChannelData(0).set(processed.left);
+    rendered.getChannelData(1).set(processed.right);
+  }
+  if (fx.transientShaperProEnabled) {
+    applyTransientShaperMix(
+      rendered,
+      fx.transientShaperProAttack,
+      fx.transientShaperProSustain,
+      fx.transientShaperProMix,
+      fx.transientShaperProReleaseMs
+    );
+  }
+  if (fx.tapeFlutterEnabled) {
+    applyTapeFlutter(rendered, fx.tapeFlutterAmount, fx.tapeFlutterRateHz, fx.tapeHysteresisDrive, fx.tapeFlutterMix);
   }
   if (fx.harmonizerEnabled) {
     applyHarmonizer(rendered, fx.harmonizerSemitones, fx.harmonizerMix);
