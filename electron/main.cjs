@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, session, shell } = require('electron');
+const { app, BrowserWindow, session, shell } = require('electron');
 const path = require('node:path');
 
 app.setName('Cadence Audio');
@@ -18,10 +18,10 @@ function createWindow() {
     minWidth: 1080,
     minHeight: 680,
     show: false,
-    backgroundColor: '#0E1014',
+    backgroundColor: '#282C25',
     title: 'Cadence Audio',
     icon: getAppIconPath(),
-    autoHideMenuBar: false,
+    autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -30,6 +30,10 @@ function createWindow() {
       webSecurity: true,
     },
   });
+
+  // Remove the native File / Edit / View menu row; keep only the app's own studio toolbar.
+  mainWindow.setMenu(null);
+  mainWindow.setMenuBarVisibility(false);
 
   // Keep the native title bar on the exact product name; never append a page descriptor.
   mainWindow.webContents.on('page-title-updated', (event) => {
@@ -67,38 +71,8 @@ app.whenReady().then(() => {
     return permission === 'media';
   });
 
-  Menu.setApplicationMenu(Menu.buildFromTemplate([
-    {
-      label: 'Cadence Audio',
-      submenu: [
-        { label: 'About Cadence Audio', role: 'about' },
-        { type: 'separator' },
-        { label: 'Quit', accelerator: 'CmdOrCtrl+Q', role: 'quit' },
-      ],
-    },
-    {
-      label: 'Edit',
-      submenu: [
-        { role: 'undo' },
-        { role: 'redo' },
-        { type: 'separator' },
-        { role: 'cut' },
-        { role: 'copy' },
-        { role: 'paste' },
-        { role: 'selectAll' },
-      ],
-    },
-    {
-      label: 'View',
-      submenu: [
-        { role: 'resetZoom' },
-        { role: 'zoomIn' },
-        { role: 'zoomOut' },
-        { type: 'separator' },
-        { role: 'togglefullscreen' },
-      ],
-    },
-  ]));
+  // No native application menu: the studio uses its own in-app toolbar.
+
 
   createWindow();
   app.on('activate', () => {
