@@ -2,32 +2,32 @@
 
 /*
  * Cadence Audio — single Eye-Comfort appearance.
- * Warm ivory surfaces, soft sage-charcoal text and muted copper controls.
+ * Warm charcoal surfaces, soft ivory text and muted copper controls.
  * There is intentionally no dark/light theme switch.
  */
 @layer base {
   :root {
-    color-scheme: light;
+    color-scheme: dark;
     --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-sans: 'Manrope', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 
-    --studio-canvas: #F1EFE8;
-    --studio-surface: #F9F7F1;
-    --studio-panel: #EEEAE1;
-    --studio-panel-raised: #E8E3D9;
-    --studio-control: #E2DDD2;
-    --studio-border: rgba(83, 78, 65, 0.17);
-    --studio-text: #353A33;
-    --studio-muted: #697066;
-    --studio-subtle: #7A7F74;
-    --studio-accent: #A9652D;
-    --studio-accent-strong: #B97336;
-    --studio-accent-soft: rgba(169, 101, 45, 0.13);
+    --studio-canvas: #242720;
+    --studio-surface: #2D312A;
+    --studio-panel: #33372F;
+    --studio-panel-raised: #3B4037;
+    --studio-control: #292D26;
+    --studio-border: rgba(232, 228, 215, 0.14);
+    --studio-text: #E8E5D9;
+    --studio-muted: #B8B7AA;
+    --studio-subtle: #96988C;
+    --studio-accent: #D09A64;
+    --studio-accent-strong: #B8794B;
+    --studio-accent-soft: rgba(208, 154, 100, 0.16);
   }
 
   * {
-    scrollbar-color: #C9C2B5 #ECE8DF;
+    scrollbar-color: #55594F #292D26;
   }
 
   html,
@@ -42,7 +42,7 @@
     font-family: var(--font-sans);
     background-color: var(--studio-canvas);
     color: var(--studio-text);
-    color-scheme: light;
+    color-scheme: dark;
     overflow-x: hidden;
   }
 
@@ -60,12 +60,12 @@
   }
 
   input, select, textarea {
-    color-scheme: light;
+    color-scheme: dark;
   }
 
   ::selection {
-    color: #49321F;
-    background: rgba(190, 128, 69, 0.22);
+    color: #FFF1DE;
+    background: rgba(208, 154, 100, 0.24);
   }
 }
 
@@ -125,10 +125,10 @@
 }
 [class*="hover:bg-[#FBBF24]"]:hover,
 [class*="bg-[#FBBF24]"] {
-  background-color: #C9874B !important;
+  background-color: #C58C5A !important;
 }
 
-/* Fixed dark-theme text values remapped for light surfaces */
+/* Fixed legacy text values remapped for the warm dark surfaces */
 [class*="text-[#F3F4F6]"],
 [class*="text-[#E6E8EC]"],
 [class*="text-[#E5E7EB]"],
@@ -136,7 +136,7 @@
   color: var(--studio-text) !important;
 }
 [class*="text-[#D1D5DB]"] {
-  color: #4F554C !important;
+  color: #CBC8BB !important;
 }
 [class*="text-[#9CA3AF]"] {
   color: var(--studio-muted) !important;
@@ -148,12 +148,12 @@
   color: var(--studio-accent) !important;
 }
 [class*="text-[#0E1014]"] {
-  color: #FFF9F0 !important;
+  color: #2B251F !important;
 }
 [class*="text-amber-100"],
 [class*="text-amber-200"],
 [class*="text-amber-300"] {
-  color: #855126 !important;
+  color: #E2B27F !important;
 }
 
 /* Replace pale-on-dark hairlines with visible, gentle dividers */
@@ -163,7 +163,7 @@
 }
 [class*="border-[#F59E0B]"],
 [class*="border-amber-500/"] {
-  border-color: rgba(169, 101, 45, 0.38) !important;
+  border-color: rgba(208, 154, 100, 0.42) !important;
 }
 
 /* Selected states and hover feedback */
@@ -176,32 +176,32 @@
 [class*="hover:bg-[#2C3242]"]:hover,
 [class*="hover:bg-[#252A36]"]:hover,
 [class*="hover:bg-[#242A37]"]:hover {
-  background-color: #DDD7CC !important;
+  background-color: #484D43 !important;
 }
 [class*="hover:text-[#E6E8EC]"]:hover,
 [class*="hover:text-white"]:hover {
-  color: #30362F !important;
+  color: #F0EBDD !important;
 }
 [class*="hover:text-[#F59E0B]"]:hover {
-  color: #8F5428 !important;
+  color: #E2B27F !important;
 }
 
-/* Consistent input fields and native dropdowns */
+/* Consistent dark-warm input fields and native dropdowns */
 input:not([type="range"]),
 select,
 textarea {
-  background-color: #FBF9F4;
-  color: #343A32;
-  border-color: rgba(83, 78, 65, 0.24);
+  background-color: #30342D;
+  color: #E8E5D9;
+  border-color: rgba(232, 228, 215, 0.2);
 }
 input::placeholder,
 textarea::placeholder {
-  color: #85877D;
+  color: #AAA99C;
   opacity: 1;
 }
 option {
-  color: #343A32;
-  background: #FBF9F4;
+  color: #E8E5D9;
+  background: #30342D;
 }
 
 /* Studio Precision Scrollbars */
@@ -210,18 +210,18 @@ option {
   height: 9px;
 }
 ::-webkit-scrollbar-track {
-  background: #ECE8DF;
+  background: #292D26;
 }
 ::-webkit-scrollbar-thumb {
-  background: #C9C2B5;
-  border: 2px solid #ECE8DF;
+  background: #55594F;
+  border: 2px solid #292D26;
   border-radius: 8px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #AFA696;
+  background: #6A6E62;
 }
 
-/* Eye-comfort range sliders */
+/* Eye-comfort range sliders on a warm dark palette */
 input[type="range"].studio-slider {
   -webkit-appearance: none;
   appearance: none;
@@ -230,7 +230,7 @@ input[type="range"].studio-slider {
 }
 input[type="range"].studio-slider::-webkit-slider-runnable-track {
   height: 5px;
-  background: #D7D1C6;
+  background: #55594F;
   border-radius: 4px;
 }
 input[type="range"].studio-slider::-webkit-slider-thumb {
@@ -239,14 +239,14 @@ input[type="range"].studio-slider::-webkit-slider-thumb {
   width: 13px;
   height: 13px;
   border-radius: 50%;
-  background: #A9652D;
-  border: 2px solid #FBF9F4;
+  background: #D09A64;
+  border: 2px solid #30342D;
   margin-top: -4px;
-  box-shadow: 0 1px 3px rgba(66, 53, 37, 0.18);
+  box-shadow: 0 1px 3px rgba(8, 10, 7, 0.34);
   transition: background-color 120ms ease, transform 120ms ease;
 }
 input[type="range"].studio-slider::-webkit-slider-thumb:hover {
-  background: #8F5428;
+  background: #E2B27F;
   transform: scale(1.08);
 }
 
@@ -261,8 +261,8 @@ input[type="range"].studio-fader {
 }
 input[type="range"].studio-fader::-webkit-slider-runnable-track {
   width: 7px;
-  background: #D7D1C6;
-  border: 1px solid rgba(83, 78, 65, 0.2);
+  background: #55594F;
+  border: 1px solid rgba(232, 228, 215, 0.17);
   border-radius: 5px;
 }
 input[type="range"].studio-fader::-webkit-slider-thumb {
@@ -271,15 +271,15 @@ input[type="range"].studio-fader::-webkit-slider-thumb {
   width: 23px;
   height: 14px;
   border-radius: 4px;
-  background: linear-gradient(180deg, #C9C2B5 0%, #AFA696 100%);
-  border: 1px solid #8F887C;
+  background: linear-gradient(180deg, #777B6E 0%, #565A50 100%);
+  border: 1px solid #3C4037;
   margin-left: -9px;
-  box-shadow: 0 1px 3px rgba(56, 48, 36, 0.18);
+  box-shadow: 0 1px 3px rgba(8, 10, 7, 0.38);
 }
 
-/* Clear keyboard focus on the warm studio palette */
+/* Clear keyboard focus on the warm dark studio palette */
 :focus-visible {
-  outline-color: #A9652D;
+  outline-color: #D09A64;
 }
 
 
@@ -307,30 +307,30 @@ input[type="range"].studio-fader::-webkit-slider-thumb {
 }
 [class*="text-[#111318]"],
 [class*="text-[#07111C]"] {
-  color: #FFF9F0 !important;
+  color: #2B251F !important;
 }
 [class*="bg-sky-400"] {
   background-color: var(--studio-accent-strong) !important;
 }
 [class*="border-sky-500/"] {
-  border-color: rgba(169, 101, 45, 0.32) !important;
+  border-color: rgba(208, 154, 100, 0.36) !important;
 }
 
 
 /* Notification banner and active control buttons */
 [class*="bg-[#181E29]"] {
-  background-color: #F3E7D7 !important;
+  background-color: #3B352D !important;
 }
 [class~="bg-amber-500"] {
   background-color: var(--studio-accent-strong) !important;
 }
 [class*="hover:bg-amber-400"]:hover {
-  background-color: #C9874B !important;
+  background-color: #C58C5A !important;
 }
 
 /* Gentle elevation for cards without adding heavy borders */
 section.rounded-lg,
 section.rounded {
   border-color: var(--studio-border);
-  box-shadow: 0 1px 3px rgba(69, 57, 39, 0.045);
+  box-shadow: 0 1px 3px rgba(7, 9, 6, 0.22);
 }
