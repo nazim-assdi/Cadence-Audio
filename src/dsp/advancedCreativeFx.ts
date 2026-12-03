@@ -150,7 +150,8 @@ export function hardTuneSamples(
   key: string,
   scale: 'Major' | 'Minor' | 'Chromatic' | 'Pentatonic',
   speedMs: number,
-  mix: number
+  mix: number,
+  pitchOffsetsCents: number[] = []
 ): Float32Array {
   const out = new Float32Array(input.length);
   const wet = Math.max(0, Math.min(1, mix));
@@ -226,7 +227,9 @@ export function hardTuneSamples(
       }
       if (bestDistance < 99) {
         const timeBlend = Math.min(1, hop / (sampleRate * speed));
-        shiftSemitones = (bestNote - midi) * timeBlend;
+        const curveIndex = Math.min(7, Math.floor((start / Math.max(1, input.length)) * 8));
+        const manualOffset = Number.isFinite(pitchOffsetsCents[curveIndex]) ? pitchOffsetsCents[curveIndex] / 100 : 0;
+        shiftSemitones = ((bestNote - midi) + manualOffset) * timeBlend;
       }
       void pitchClass;
     }
