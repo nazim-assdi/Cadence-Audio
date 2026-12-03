@@ -139,7 +139,7 @@ export function DspEffectsRack({
           ctx.scale(dpr, dpr);
 
           // Background
-          ctx.fillStyle = '#0A0C10';
+          ctx.fillStyle = '#E8E3D9';
           ctx.fillRect(0, 0, w, h);
 
           // Grid lines (Hz)
@@ -153,7 +153,7 @@ export function DspEffectsRack({
             ctx.moveTo(x, 0);
             ctx.lineTo(x, h);
             ctx.stroke();
-            ctx.fillStyle = '#6B7280';
+            ctx.fillStyle = '#697066';
             ctx.fillText(f >= 1000 ? `${f / 1000}k` : `${f}`, x + 3, h - 4);
           }
 
@@ -197,7 +197,7 @@ export function DspEffectsRack({
           }
           const dbValues = evaluateEqCurve(fx.eqBands, sampleFreqs, 48000, fx.eqEnabled);
 
-          ctx.strokeStyle = fx.eqEnabled ? '#F59E0B' : '#6B7280';
+          ctx.strokeStyle = fx.eqEnabled ? '#A9652D' : '#92968B';
           ctx.lineWidth = 2;
           ctx.beginPath();
           for (let i = 0; i < sampleFreqs.length; i++) {
@@ -213,11 +213,11 @@ export function DspEffectsRack({
             const bx = freqToX(band.freq, w);
             const by = gainToY(band.type === 'highpass' || band.type === 'lowpass' ? 0 : band.gainDb, h);
             const isSel = band.id === selectedBandId;
-            ctx.fillStyle = band.enabled ? (isSel ? '#FBBF24' : '#E6E8EC') : '#4B5563';
+            ctx.fillStyle = band.enabled ? (isSel ? '#C9874B' : '#4F594E') : '#92968B';
             ctx.beginPath();
             ctx.arc(bx, by, isSel ? 6 : 4.5, 0, Math.PI * 2);
             ctx.fill();
-            ctx.strokeStyle = '#090B0E';
+            ctx.strokeStyle = '#F9F7F1';
             ctx.lineWidth = 1.5;
             ctx.stroke();
           }
