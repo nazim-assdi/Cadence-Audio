@@ -178,6 +178,7 @@ class CadenceAdvancedFxProcessor extends AudioWorkletProcessor {
     super();
     this.fx = {};
     this.automation = {};
+    this.clipWindows = [];
     this.bpm = 120;
     this.transportTime = 0;
     this.playing = false;
@@ -188,6 +189,7 @@ class CadenceAdvancedFxProcessor extends AudioWorkletProcessor {
       if (data.type === "config") {
         this.fx = data.fx || {};
         this.automation = data.automation || {};
+        this.clipWindows = Array.isArray(data.clipWindows) ? data.clipWindows : [];
         this.bpm = clamp(data.bpm || 120, 30, 300);
       } else if (data.type === "transport") {
         this.transportTime = Math.max(0, Number(data.startTimeSec) || 0);
@@ -340,11 +342,10 @@ class CadenceAdvancedFxProcessor extends AudioWorkletProcessor {
       const amount = wet("frequencyShiftMix");
       x = x * (1 - amount) + shifted * amount;
     }
-    if (fx.transientModulatorEnabled || fx.transientShaperProEnabled) {
-      const enabled = fx.transientShaperProEnabled;
-      const attack = enabled ? get("transientShaperProAttack") : get("transientModAttack");
-      const sustain = enabled ? get("transientShaperProSustain") : get("transientModSustain");
-      const amount = enabled ? wet("transientShaperProMix") : wet("transientModMix");
+    if (fx.transientModulatorEnabled) {
+      const attack = get("transientModAttack");
+      const sustain = get("transientModSustain");
+      const amount = wet("transientModMix");
       const fast = envelope(ch, "transientFast", x, 2, 25, sr);
       const slow = envelope(ch, "transientSlow", x, 55, 180, sr);
       const transient = clamp((fast - slow) / Math.max(0.015, slow + 0.015), -1, 1);
@@ -446,8 +447,14 @@ class CadenceAdvancedFxProcessor extends AudioWorkletProcessor {
       const amount = melody ? wet("melodyCorrectionMix") : wet("hardTuneMix");
       const smooth = Math.min(1, 128 / (sr * Math.max(0.001, speed / 1000)));
       ch.pitch.midi += (targetMidi - ch.pitch.midi) * smooth;
-      const cents = melody ? get("melodyPitchOffsetsCents") : 0;
-      const offset = Number.isFinite(cents) ? cents / 100 : 0;
+      let offset = 0;
+      if (melody && Array.isArray(fx.melodyPitchOffsetsCents)) {
+        const clip = this.clipWindows.find((item) => timeSec >= item.startTimeSec && timeSec <= item.startTimeSec + item.durationSec);
+        if (clip && clip.durationSec > 0) {
+          const region = Math.min(7, Math.floor(((timeSec - clip.startTimeSec) / clip.durationSec) * 8));
+          offset = (Number(fx.melodyPitchOffsetsCents[region]) || 0) / 100;
+        }
+      }
       const ratio = Math.pow(2, (correction + offset) * amount / 12);
       const mod = lfo(ch, "tune", Math.abs(1 - ratio) * pitch.hz, sr);
       const delay = delayTap(ch, "tune", x, (18 + mod * 4) * sr / 1000, 0, sr, 0.06);
