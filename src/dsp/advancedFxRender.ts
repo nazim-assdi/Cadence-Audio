@@ -491,7 +491,7 @@ export async function renderAdvancedFxBuffer(
   bpm: number
 ): Promise<AudioBuffer> {
   const sampleRate = input.sampleRate;
-  const baseTail = fx.multiTapEnabled ? Math.min(6, (60 / Math.max(30, bpm)) * 6) : (fx.vocalDoublerEnabled || fx.vinylEnabled || fx.ensembleEnabled ? 0.18 : 0);
+  const baseTail = fx.multiTapEnabled ? Math.min(6, (60 / Math.max(30, bpm)) * 6) : (fx.vocalDoublerEnabled || fx.vinylEnabled || fx.ensembleEnabled || fx.ensembleChorusEnabled ? 0.18 : 0);
   const safeFdnFeedback = Math.max(0.05, Math.min(0.88, fx.fdnFeedback));
   const fdnDecayLoops = Math.log(0.001) / Math.log(safeFdnFeedback);
   const fdnTail = fx.fdnEnabled
