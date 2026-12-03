@@ -56,7 +56,7 @@ function createWindow() {
 
 app.whenReady().then(() => {
   if (process.platform === 'win32') {
-    app.setAppUserModelId('com.ntech.cadenceaudio');
+    app.setAppUserModelId('com.ntech.cadencestudio');
   }
 
   // Audio input is required for microphone recording and live input monitoring.

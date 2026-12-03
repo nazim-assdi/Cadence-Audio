@@ -42,7 +42,7 @@
   },
   "main": "electron/main.cjs",
   "build": {
-    "appId": "com.ntech.cadenceaudio",
+    "appId": "com.ntech.cadencestudio",
     "productName": "Cadence Audio",
     "artifactName": "Cadence-Audio-${version}-${os}-${arch}.${ext}",
     "directories": {
