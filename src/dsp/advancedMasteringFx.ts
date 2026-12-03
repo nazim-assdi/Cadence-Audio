@@ -69,17 +69,15 @@ export function spectralRepairSamples(
   const wet = clamp(mix, 0, 1);
   const thresholdScale = clamp(sensitivity, 2, 14);
   for (let i = radius; i < input.length - radius; i++) {
-    let sum = 0, diffSum = 0, count = 0;
-    for (let k = 1; k <= radius; k++) {
-      const a = input[i - k], b = input[i + k];
-      sum += a + b;
-      diffSum += Math.abs(a - b);
-      count += 2;
+    let slopeSum = 0;
+    for (let k = 1; k < radius; k++) {
+      slopeSum += Math.abs(input[i - k] - input[i - k - 1]);
+      slopeSum += Math.abs(input[i + k + 1] - input[i + k]);
     }
-    const predicted = sum / count;
-    const localVariation = diffSum / Math.max(1, radius * 2);
+    const predicted = (input[i - 1] + input[i + 1]) * 0.5;
+    const localVariation = slopeSum / Math.max(1, (radius - 1) * 2);
     const deviation = Math.abs(input[i] - predicted);
-    const limit = Math.max(0.003, localVariation * thresholdScale);
+    const limit = Math.max(0.003, localVariation * thresholdScale * 1.3);
     if (deviation > limit) {
       const strength = clamp((deviation - limit) / Math.max(0.002, deviation), 0, 1) * wet;
       out[i] = input[i] * (1 - strength) + predicted * strength;
@@ -207,8 +205,8 @@ export function binauralPannerSamples(
 export function transientClipperSamples(
   input: Float32Array, thresholdDb: number, ceilingDb: number, mix: number
 ): Float32Array {
-  const threshold = dbToGain(clamp(thresholdDb, -18, 0));
   const ceiling = dbToGain(clamp(ceilingDb, -12, -0.1));
+  const threshold = Math.min(dbToGain(clamp(thresholdDb, -18, 0)), ceiling * 0.98);
   const wet = clamp(mix, 0, 1);
   const out = new Float32Array(input.length);
   const knee = threshold * 0.18;
@@ -401,7 +399,7 @@ export function dynamicTransientShaperSamples(
   const slowA = Math.exp(-1 / Math.max(1, sampleRate * 0.06));
   const smooth = Math.exp(-1 / Math.max(1, sampleRate * (0.015 + (1 - sensitivity) * 0.11)));
   const shaped = new Float32Array(input.length);
-  let fast = 0, slow = 0, adaptive = 0;
+  let fast = 0, slow = 0, adaptive = 1;
   for (let i = 0; i < input.length; i++) {
     const level = Math.abs(input[i]);
     fast = fastA * fast + (1 - fastA) * level;
