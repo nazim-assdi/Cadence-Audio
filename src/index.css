@@ -281,3 +281,37 @@ input[type="range"].studio-fader::-webkit-slider-thumb {
 :focus-visible {
   outline-color: #A9652D;
 }
+
+
+/* Remaining nested FX, selected bands and automation panels */
+[class*="bg-[#111B27]"],
+[class*="bg-[#191D26]"],
+[class*="bg-[#1A1F29]"],
+[class*="bg-[#222A38]"],
+[class*="bg-[#2A3140]"],
+[class*="bg-[#374151]"],
+[class*="bg-[#4B5563]"] {
+  background-color: var(--studio-panel-raised) !important;
+}
+[class*="bg-[#0B0D12]"] {
+  background-color: var(--studio-control) !important;
+}
+[class*="text-[#E5F0FF]"] {
+  color: var(--studio-text) !important;
+}
+[class*="text-[#8FA7C2]"],
+[class*="text-[#7D8795]"],
+[class*="text-[#72849A]"],
+[class*="text-[#768293]"] {
+  color: var(--studio-muted) !important;
+}
+[class*="text-[#111318]"],
+[class*="text-[#07111C]"] {
+  color: #FFF9F0 !important;
+}
+[class*="bg-sky-400"] {
+  background-color: var(--studio-accent-strong) !important;
+}
+[class*="border-sky-500/"] {
+  border-color: rgba(169, 101, 45, 0.32) !important;
+}
