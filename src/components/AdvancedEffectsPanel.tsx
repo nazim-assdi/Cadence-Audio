@@ -1,12 +1,33 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import type { AdvancedFxState } from '../types/daw';
+import type { AdvancedFxState, AutomationKeyframe } from '../types/daw';
+
+const AUTOMATION_TARGETS = [
+  { key: 'transientClipperThresholdDb', label: 'Transient Clipper · Threshold', min: -18, max: 0, unit: ' dB' },
+  { key: 'spectralGateThresholdDb', label: 'Spectral Gate · Threshold', min: -90, max: -12, unit: ' dB' },
+  { key: 'multiModeFilterEndHz', label: 'Filter Sweep · End Frequency', min: 25, max: 18000, unit: ' Hz' },
+  { key: 'binauralAzimuthDeg', label: 'Binaural · Azimuth', min: -180, max: 180, unit: '°' },
+  { key: 'crossfeedAmount', label: 'Crossfeed · Amount', min: 0, max: 0.7, unit: '' },
+  { key: 'harmonicEnhancerAirDb', label: 'Air Band · Lift', min: 0, max: 12, unit: ' dB' },
+  { key: 'vocalFormantShift', label: 'Formant · Character', min: -1, max: 1, unit: '' },
+  { key: 'combFilterMix', label: 'Comb Filter · Mix', min: 0, max: 1, unit: '' },
+  { key: 'autoWahSensitivity', label: 'Auto-Wah · Sensitivity', min: 0, max: 1, unit: '' },
+  { key: 'ensembleChorusRateHz', label: 'Chorus · Rate', min: 0.03, max: 4, unit: ' Hz' },
+  { key: 'dynamicTransientShaperAttack', label: 'Dynamic Transient · Attack', min: -1, max: 1, unit: '' },
+  { key: 'melodyCorrectionMix', label: 'Melody Correction · Mix', min: 0, max: 1, unit: '' },
+] as const;
 
 interface AdvancedEffectsPanelProps {
   value: AdvancedFxState;
   onChange: (patch: Partial<AdvancedFxState>) => void;
   onRenderHarmonizer: () => void;
   onRenderAdvanced: () => Promise<void>;
+  automation: Partial<Record<keyof AdvancedFxState, AutomationKeyframe[]>>;
+  playheadSec: number;
+  isPlaying: boolean;
+  realtimeReady: boolean;
+  onAddAutomationPoint: (param: keyof AdvancedFxState, timeSec: number, value01: number) => void;
+  onDeleteAutomationPoint: (param: keyof AdvancedFxState, timeSec: number) => void;
 }
 
 function Toggle({ value, onChange }: { value: boolean; onChange: (next: boolean) => void }) {
@@ -87,8 +108,20 @@ function Card({
   );
 }
 
-export function AdvancedEffectsPanel({ value: fx, onChange, onRenderHarmonizer, onRenderAdvanced }: AdvancedEffectsPanelProps) {
+export function AdvancedEffectsPanel({
+  value: fx,
+  onChange,
+  onRenderHarmonizer,
+  onRenderAdvanced,
+  automation,
+  playheadSec,
+  isPlaying,
+  realtimeReady,
+  onAddAutomationPoint,
+  onDeleteAutomationPoint,
+}: AdvancedEffectsPanelProps) {
   const [renderingHarmony, setRenderingHarmony] = useState(false);
+  const [automationParam, setAutomationParam] = useState<keyof AdvancedFxState>('transientClipperThresholdDb');
   const [renderingAdvanced, setRenderingAdvanced] = useState(false);
   const [renderMessage, setRenderMessage] = useState<string | null>(null);
 
@@ -113,7 +146,7 @@ export function AdvancedEffectsPanel({ value: fx, onChange, onRenderHarmonizer, 
           </div>
           <div className="flex items-center gap-2">
             <span className="px-2.5 py-1 rounded bg-[#0E1014] border border-white/[0.08] text-[10px] text-[#9CA3AF]">
-              OFFLINE CLIP RENDER
+              {isPlaying && realtimeReady ? 'LIVE WORKLET ACTIVE' : 'LIVE WORKLET · PLAY TO PREVIEW'}
             </span>
             <button
               type="button"
@@ -138,6 +171,73 @@ export function AdvancedEffectsPanel({ value: fx, onChange, onRenderHarmonizer, 
         </div>
 
         {renderMessage && <p role="status" className="text-xs text-emerald-300">{renderMessage}</p>}
+        <section className="rounded-lg border border-sky-500/25 bg-[#111B27] p-4 space-y-3">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div>
+              <h3 className="text-sm font-semibold text-[#E5F0FF]">Realtime FX Automation</h3>
+              <p className="text-[10px] text-[#8FA7C2] mt-1">Add keyframes at the transport playhead. Values interpolate continuously inside the audio worklet; slider edits update live without restarting playback.</p>
+            </div>
+            <span className="px-2 py-1 rounded border border-sky-400/20 text-[10px] text-sky-200 font-mono">
+              {playheadSec.toFixed(2)} s
+            </span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_auto] gap-3 items-end">
+            <label className="block text-[11px] text-[#9CA3AF] space-y-1">
+              <span className="block">Automated parameter</span>
+              <select
+                value={automationParam}
+                onChange={(e) => setAutomationParam(e.target.value as keyof AdvancedFxState)}
+                className="w-full bg-[#0E1014] rounded border border-white/[0.1] px-2 py-2 text-[#E5E7EB]"
+              >
+                {AUTOMATION_TARGETS.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
+              </select>
+            </label>
+            <button
+              type="button"
+              onClick={() => {
+                const target = AUTOMATION_TARGETS.find((item) => item.key === automationParam)!;
+                const current = Number(fx[automationParam] ?? target.min);
+                const normalized = Math.max(0, Math.min(1, (current - target.min) / (target.max - target.min)));
+                onAddAutomationPoint(automationParam, playheadSec, normalized);
+              }}
+              className="px-3 py-2 rounded bg-sky-400 text-[#07111C] text-xs font-semibold"
+            >
+              Add keyframe at playhead
+            </button>
+          </div>
+          <div className="space-y-2">
+            {(automation[automationParam] ?? []).slice().sort((a, b) => a.timeSec - b.timeSec).map((point) => {
+              const target = AUTOMATION_TARGETS.find((item) => item.key === automationParam)!;
+              const actual = target.min + point.value * (target.max - target.min);
+              return (
+                <div key={point.id} className="grid grid-cols-[72px_minmax(0,1fr)_76px_28px] gap-2 items-center">
+                  <span className="text-[10px] font-mono text-[#9CA3AF]">{point.timeSec.toFixed(2)}s</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    value={point.value}
+                    aria-label={target.label + ' automation at ' + point.timeSec.toFixed(2) + ' seconds'}
+                    onChange={(e) => onAddAutomationPoint(automationParam, point.timeSec, Number(e.target.value))}
+                    className="studio-slider w-full"
+                  />
+                  <span className="text-[10px] text-right font-mono text-[#D1D5DB]">{Number(actual.toFixed(2))}{target.unit}</span>
+                  <button
+                    type="button"
+                    title="Remove keyframe"
+                    aria-label="Remove automation keyframe"
+                    onClick={() => onDeleteAutomationPoint(automationParam, point.timeSec)}
+                    className="text-[#9CA3AF] hover:text-rose-300"
+                  >×</button>
+                </div>
+              );
+            })}
+            {(!automation[automationParam] || automation[automationParam]?.length === 0) && (
+              <p className="text-[10px] text-[#72849A]">No keyframes for this parameter yet. Move the playhead and add one.</p>
+            )}
+          </div>
+        </section>
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
           <Card title="1 · De-Plosive" subtitle="Low-frequency air bursts from P/B consonants; a variable subsonic/high-pass stage." enabled={fx.dePlosiveEnabled} onToggle={(v) => onChange({ dePlosiveEnabled: v })}>
             <Slider label="High-pass cutoff" value={fx.dePlosiveCutoffHz} min={45} max={220} step={5} unit=" Hz" onChange={(v) => onChange({ dePlosiveCutoffHz: v })} />
@@ -545,7 +645,7 @@ export function AdvancedEffectsPanel({ value: fx, onChange, onRenderHarmonizer, 
         </div>
 
         <p className="text-[10px] text-[#768293] leading-relaxed">
-          All 48 Advanced FX toggles and values are processed together when you render. This creates a new processed audio source for the selected clip; Undo can restore the previous project state.
+          All 48 Advanced FX are routed through the realtime track worklet during playback and remain available in offline selected-clip rendering. Automation keyframes are saved with the track and interpolated against the transport clock.
         </p>
       </div>
     </div>
