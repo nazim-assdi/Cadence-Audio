@@ -51,6 +51,10 @@ describe('advanced mastering and restoration DSP', () => {
     const output = transientClipperSamples(input, -3, -1, 1);
     const ceiling = Math.pow(10, -1 / 20) + 1e-6;
     assert.ok(output.every((sample) => Math.abs(sample) <= ceiling));
+
+    const stricterCeiling = transientClipperSamples(input, 0, -12, 1);
+    const lowCeiling = Math.pow(10, -12 / 20) + 1e-6;
+    assert.ok(stricterCeiling.every((sample) => Math.abs(sample) <= lowCeiling));
   });
 
   it('produces finite multiband transient and dynamic-shaper outputs', () => {
