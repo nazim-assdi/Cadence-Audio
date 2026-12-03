@@ -14,18 +14,55 @@ const SCALE_NOTES = {
   Pentatonic:[0,2,4,7,9],
 };
 const AUTOMATION_RANGES = {
-  transientClipperThresholdDb: [-18, 0],
-  spectralGateThresholdDb: [-90, -12],
-  multiModeFilterEndHz: [25, 18000],
-  binauralAzimuthDeg: [-180, 180],
-  crossfeedAmount: [0, 0.7],
-  harmonicEnhancerAirDb: [0, 12],
-  vocalFormantShift: [-1, 1],
+  dePlosiveCutoffHz: [45, 220],
+  deReverbThresholdDb: [-60, -18],
+  vocoderMix: [0, 1],
+  ringModMix: [0, 1],
+  autoPanDepth: [0, 1],
+  tremoloDepth: [0, 1],
+  bitcrusherBits: [2, 16],
+  envelopeFollowerDepth: [0, 1],
+  subBassMix: [0, 0.6],
+  vocalDoublerMix: [0, 1],
+  vinylCrackle: [0, 1],
+  resonatorMix: [0, 1],
+  envelopeShaperThresholdDb: [-72, -18],
+  harmonizerMix: [0, 1],
+  dynamicEqRangeDb: [-18, 0],
+  tubeMix: [0, 1],
+  multiTapMix: [0, 1],
   combFilterMix: [0, 1],
-  autoWahSensitivity: [0, 1],
-  ensembleChorusRateHz: [0.03, 4],
-  dynamicTransientShaperAttack: [-1, 1],
+  frequencyShiftMix: [0, 1],
+  transientModMix: [0, 1],
+  talkboxMix: [0, 1],
+  ensembleMix: [0, 1],
+  subBassSynthMix: [0, 0.6],
+  transientGateThresholdDb: [-60, -12],
+  fdnMix: [0, 1],
+  gateExpanderRangeDb: [0, 60],
+  deBiggerCutDb: [0, 18],
+  autoWahMix: [0, 1],
+  resonantFilterMix: [0, 1],
+  hardTuneMix: [0, 1],
+  midSideWidth: [0, 2],
+  transientShaperProMix: [0, 1],
+  tapeFlutterMix: [0, 1],
+  subHarmonicAlignMix: [0, 1],
+  spectralDeClickMix: [0, 1],
+  transientMatrixLowAttack: [-1, 1],
+  vocalFormantShift: [-1, 1],
+  ensembleChorusMix: [0, 1],
+  binauralAzimuthDeg: [-180, 180],
+  transientClipperCeilingDb: [-12, -0.1],
+  resonanceSuppressorRangeDb: [0, 18],
+  spectralGateThresholdDb: [-90, -12],
+  phaseRotatorMix: [0, 1],
+  softClipMix: [0, 1],
   melodyCorrectionMix: [0, 1],
+  multiModeFilterEndHz: [25, 18000],
+  harmonicEnhancerAirDb: [0, 12],
+  crossfeedAmount: [0, 0.7],
+  dynamicTransientShaperAttack: [-1, 1],
 };
 
 function makeChannelState() {
@@ -575,10 +612,13 @@ class CadenceAdvancedFxProcessor extends AudioWorkletProcessor {
       x = sum;
     }
     if (fx.phaseRotatorEnabled) {
+      const dry = x;
       const stages = Math.round(clamp(this.getParam("phaseRotatorStages", timeSec, values), 1, 8));
       for (let i = 0; i < stages; i++) {
         x = biquad(ch, "phaseRotator" + i, x, "allpass", this.getParam("phaseRotatorFrequencyHz", timeSec, values), 0.7, sr);
       }
+      const amount = clamp(this.getParam("phaseRotatorMix", timeSec, values), 0, 1);
+      x = dry * (1 - amount) + x * amount;
     }
     if (fx.softClipSaturationEnabled) {
       const threshold = dbGain(this.getParam("softClipThresholdDb", timeSec, values));
@@ -650,50 +690,51 @@ class CadenceAdvancedFxProcessor extends AudioWorkletProcessor {
 
       // Stereo matrix / width processor
       if (this.fx.midSideProcessorEnabled) {
-        const mid = (l + r) * 0.5 * dbGain(this.fx.midSideMidGainDb);
-        const side = (l - r) * 0.5 * dbGain(this.fx.midSideSideGainDb) * this.fx.midSideWidth;
+        const mid = (l + r) * 0.5 * dbGain(this.getParam("midSideMidGainDb", timeSec, overrides));
+        const side = (l - r) * 0.5 * dbGain(this.getParam("midSideSideGainDb", timeSec, overrides))
+          * this.getParam("midSideWidth", timeSec, overrides);
         l = mid + side; r = mid - side;
       }
       if (this.fx.subHarmonicAlignEnabled) {
-        const lowL = onePoleLow(this.channels[0], "subAlign", l, this.value("subHarmonicAlignFrequencyHz", timeSec), sr);
-        const lowR = onePoleLow(this.channels[1], "subAlign", r, this.value("subHarmonicAlignFrequencyHz", timeSec), sr);
+        const lowL = onePoleLow(this.channels[0], "subAlign", l, this.getParam("subHarmonicAlignFrequencyHz", timeSec, overrides), sr);
+        const lowR = onePoleLow(this.channels[1], "subAlign", r, this.getParam("subHarmonicAlignFrequencyHz", timeSec, overrides), sr);
         const common = (lowL + lowR) * 0.5;
-        const amount = clamp(this.value("subHarmonicAlignMix", timeSec), 0, 1);
+        const amount = clamp(this.getParam("subHarmonicAlignMix", timeSec, overrides), 0, 1);
         l += (common - lowL) * amount;
         r += (common - lowR) * amount;
       }
       if (this.fx.binauralPannerEnabled) {
-        const az = clamp(this.value("binauralAzimuthDeg", timeSec), -180, 180) * Math.PI / 180;
+        const az = clamp(this.getParam("binauralAzimuthDeg", timeSec, overrides), -180, 180) * Math.PI / 180;
         const pan = Math.sin(az);
         const gainL = Math.sqrt((1 - pan) * 0.5) * 1.4142;
         const gainR = Math.sqrt((1 + pan) * 0.5) * 1.4142;
         const far = pan >= 0 ? r : l;
         const farCh = pan >= 0 ? 1 : 0;
         const shadow = onePoleLow(this.channels[farCh], "binauralShadow", far,
-          15500 - Math.abs(pan) * 8500 - Math.abs(this.value("binauralElevationDeg", timeSec)) * 18, sr);
+          15500 - Math.abs(pan) * 8500 - Math.abs(this.getParam("binauralElevationDeg", timeSec, overrides)) * 18, sr);
         const delayed = delayTap(this.channels[farCh], "binauralDelay", shadow,
           Math.abs(pan) * sr * 0.00062, 0, sr, 0.004);
         const near = pan >= 0 ? l : r;
         const farGain = 1 - Math.abs(pan) * 0.28;
-        const distance = 1 / (1 + (this.fx.binauralDistanceM - 1) * 0.12);
-        const amount = clamp(this.value("binauralMix", timeSec), 0, 1);
+        const distance = 1 / (1 + (this.getParam("binauralDistanceM", timeSec, overrides) - 1) * 0.12);
+        const amount = clamp(this.getParam("binauralMix", timeSec, overrides), 0, 1);
         const targetL = (pan >= 0 ? near : delayed * farGain) * gainL * distance;
         const targetR = (pan >= 0 ? delayed * farGain : near) * gainR * distance;
         l = l * (1 - amount) + targetL * amount;
         r = r * (1 - amount) + targetR * amount;
       }
       if (this.fx.crossfeedEnabled) {
-        const lowL = onePoleLow(this.channels[0], "crossfeed", l, this.value("crossfeedCutoffHz", timeSec), sr);
-        const lowR = onePoleLow(this.channels[1], "crossfeed", r, this.value("crossfeedCutoffHz", timeSec), sr);
-        const amount = clamp(this.value("crossfeedAmount", timeSec), 0, 0.7) * 0.35;
-        const delay = this.value("crossfeedDelayMs", timeSec) * sr / 1000;
+        const lowL = onePoleLow(this.channels[0], "crossfeed", l, this.getParam("crossfeedCutoffHz", timeSec, overrides), sr);
+        const lowR = onePoleLow(this.channels[1], "crossfeed", r, this.getParam("crossfeedCutoffHz", timeSec, overrides), sr);
+        const amount = clamp(this.getParam("crossfeedAmount", timeSec, overrides), 0, 0.7) * 0.35;
+        const delay = this.getParam("crossfeedDelayMs", timeSec, overrides) * sr / 1000;
         const crossL = delayTap(this.channels[1], "crossfeedDelay", lowR, delay, 0, sr, 0.004);
         const crossR = delayTap(this.channels[0], "crossfeedDelay", lowL, delay, 0, sr, 0.004);
         l = l * (1 - amount) + crossL * amount;
         r = r * (1 - amount) + crossR * amount;
       }
       if (this.fx.autoPanEnabled) {
-        const pan = lfo(this.channels[0], "autoPan", this.fx.autoPanRateHz, sr) * this.fx.autoPanDepth;
+        const pan = lfo(this.channels[0], "autoPan", this.getParam("autoPanRateHz", timeSec, overrides), sr) * this.getParam("autoPanDepth", timeSec, overrides);
         const angle = clamp(pan, -1, 1) * Math.PI * 0.25;
         const leftGain = Math.cos(angle + Math.PI * 0.25);
         const rightGain = Math.sin(angle + Math.PI * 0.25);
