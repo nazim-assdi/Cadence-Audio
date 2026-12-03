@@ -4,6 +4,16 @@
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const dbGain = (db) => Math.pow(10, db / 20);
 const TAU = Math.PI * 2;
+const HILBERT_HALF = 31;
+const HILBERT_SIZE = HILBERT_HALF * 2 + 1;
+const HILBERT_KERNEL = new Float64Array(HILBERT_SIZE);
+for (let i = 0; i < HILBERT_SIZE; i++) {
+  const offset = i - HILBERT_HALF;
+  if (offset === 0 || offset % 2 === 0) continue;
+  const window = 0.42 - 0.5 * Math.cos(TAU * i / (HILBERT_SIZE - 1))
+    + 0.08 * Math.cos(2 * TAU * i / (HILBERT_SIZE - 1));
+  HILBERT_KERNEL[i] = 2 / (Math.PI * offset) * window;
+}
 
 const RESONANCE_CENTERS = [180, 320, 560, 950, 1600, 2700, 4500, 7200, 10500];
 const NOTE_ALIASES = { C:0, "C#":1, Db:1, D:2, "D#":3, Eb:3, E:4, F:5, "F#":6, Gb:6, G:7, "G#":8, Ab:8, A:9, "A#":10, Bb:10, B:11 };
@@ -77,6 +87,8 @@ function makeChannelState() {
     held: Object.create(null),
     lfo: Object.create(null),
     pitch: { crossing: 0, period: 0, samples: 0, hz: 110, midi: 45 },
+    frequencyShiftRing: new Float32Array(HILBERT_SIZE),
+    frequencyShiftPosition: 0,
   };
 }
 
@@ -386,8 +398,20 @@ class CadenceAdvancedFxProcessor extends AudioWorkletProcessor {
       x = x * (1 - amount) + (x + delayed) * amount;
     }
     if (fx.frequencyShifterEnabled) {
-      const shifted = x * Math.sin(ch.phase.frequencyShift || 0);
-      ch.phase.frequencyShift = ((ch.phase.frequencyShift || 0) + TAU * this.getParam("frequencyShiftHz", timeSec, values) / sr) % TAU;
+      const ring = ch.frequencyShiftRing;
+      const position = ch.frequencyShiftPosition;
+      ring[position] = x;
+      let quadrature = 0;
+      for (let k = 0; k < HILBERT_SIZE; k++) {
+        const index = (position - k + HILBERT_SIZE) % HILBERT_SIZE;
+        quadrature += HILBERT_KERNEL[k] * ring[index];
+      }
+      const realIndex = (position - HILBERT_HALF + HILBERT_SIZE) % HILBERT_SIZE;
+      const delayedReal = ring[realIndex];
+      const phase = ch.phase.frequencyShift || 0;
+      const shifted = delayedReal * Math.cos(phase) - quadrature * Math.sin(phase);
+      ch.phase.frequencyShift = (phase + TAU * this.getParam("frequencyShiftHz", timeSec, values) / sr) % TAU;
+      ch.frequencyShiftPosition = (position + 1) % HILBERT_SIZE;
       const amount = clamp(this.getParam("frequencyShiftMix", timeSec, values), 0, 1);
       x = x * (1 - amount) + shifted * amount;
     }
