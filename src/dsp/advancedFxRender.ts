@@ -476,15 +476,10 @@ export async function renderAdvancedFxBuffer(
 ): Promise<AudioBuffer> {
   const sampleRate = input.sampleRate;
   const baseTail = fx.multiTapEnabled ? Math.min(6, (60 / Math.max(30, bpm)) * 6) : (fx.vocalDoublerEnabled || fx.vinylEnabled || fx.ensembleEnabled ? 0.18 : 0);
+  const safeFdnFeedback = Math.max(0.05, Math.min(0.88, fx.fdnFeedback));
+  const fdnDecayLoops = Math.log(0.001) / Math.log(safeFdnFeedback);
   const fdnTail = fx.fdnEnabled
-    ? Math.max(
-        1,
-        Math.min(
-          8,
-          (fx.fdnSizeMs / 1000) * 4 *
-            (Math.log(0.001) / Math.log(Math.max(0.05, Math.min(0.88, fx.fdnFeedback)))
-        )
-      )
+    ? Math.max(1, Math.min(8, (fx.fdnSizeMs / 1000) * 4 * fdnDecayLoops))
     : 0;
   const tailSeconds = Math.max(baseTail, fdnTail);
   const length = input.length + Math.ceil(sampleRate * tailSeconds);
