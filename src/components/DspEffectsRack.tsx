@@ -11,6 +11,7 @@ import {
   type PhaseAlignmentResult,
 } from '../dsp/analogWdfAndVocoder';
 import { audioEngine } from '../engine/audioEngine';
+import { denoiseAudioBuffer } from '../dsp/spectralNoiseReduction';
 import { NodePatchbayView } from './NodePatchbayView';
 import { ChromaticTunerPanel } from './ChromaticTunerPanel';
 
@@ -94,11 +95,15 @@ export function DspEffectsRack({
   const [psolaPitch, setPsolaPitch] = useState<number>(0);
   const [preserveFormants, setPreserveFormants] = useState<boolean>(true);
   const [dspStatusMsg, setDspStatusMsg] = useState<string | null>(null);
+  const [noiseProfileStartSec, setNoiseProfileStartSec] = useState(0);
+  const [noiseProfileDurationSec, setNoiseProfileDurationSec] = useState(0.35);
   const eqCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const track = tracks.find((t) => t.id === selectedTrackId) ?? tracks[0];
   if (!track) return null;
   const fx = track.fx;
+  const firstClip = track.clips[0];
+  const firstClipBuffer = firstClip ? sources[firstClip.sourceId] : undefined;
 
   // 60fps Canvas for Real-Time FFT Spectrum + Biquad Magnitude Curve
   useEffect(() => {
@@ -952,7 +957,7 @@ export function DspEffectsRack({
               </div>
               <div className="pt-2 border-t border-white/[0.08] space-y-2 text-xs">
                 <div className="flex items-center justify-between">
-                  <span className="text-[#D1D5DB]">FFT Spectral Noise Reduction</span>
+                  <span className="text-[#D1D5DB]">Spectral Noise Reduction · Offline Render</span>
                   <button
                     type="button"
                     onClick={() =>
@@ -970,8 +975,34 @@ export function DspEffectsRack({
                         : 'bg-[#0E1014] border-white/[0.08] text-[#9CA3AF]'
                     }`}
                   >
-                    {fx.vocal.spectralDenoiseEnabled ? 'Active' : 'Off'}
+                    {fx.vocal.spectralDenoiseEnabled ? 'Ready' : 'Off'}
                   </button>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="space-y-1 text-[#9CA3AF]">
+                    <span className="block">Noise sample start (s)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={firstClipBuffer?.duration ?? 999}
+                      step={0.05}
+                      value={noiseProfileStartSec}
+                      onChange={(e) => setNoiseProfileStartSec(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-full bg-[#0E1014] border border-white/[0.1] rounded px-2 py-1.5 text-[#E5E7EB]"
+                    />
+                  </label>
+                  <label className="space-y-1 text-[#9CA3AF]">
+                    <span className="block">Sample length (s)</span>
+                    <input
+                      type="number"
+                      min={0.05}
+                      max={5}
+                      step={0.05}
+                      value={noiseProfileDurationSec}
+                      onChange={(e) => setNoiseProfileDurationSec(Math.max(0.05, Number(e.target.value) || 0.35))}
+                      className="w-full bg-[#0E1014] border border-white/[0.1] rounded px-2 py-1.5 text-[#E5E7EB]"
+                    />
+                  </label>
                 </div>
                 <input
                   type="range"
@@ -988,6 +1019,32 @@ export function DspEffectsRack({
                   }
                   className="studio-slider w-full"
                 />
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-[10px] leading-relaxed text-[#9CA3AF]">
+                    Use a noise-only section (fan, hiss or room tone) as the profile. This renders a processed copy of the selected track's first clip.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={!fx.vocal.spectralDenoiseEnabled || !firstClip || !firstClipBuffer}
+                    onClick={() => {
+                      if (!firstClip || !firstClipBuffer) return;
+                      const safeStart = Math.min(noiseProfileStartSec, Math.max(0, firstClipBuffer.duration - 0.05));
+                      const safeDuration = Math.min(noiseProfileDurationSec, Math.max(0.05, firstClipBuffer.duration - safeStart));
+                      const denoised = denoiseAudioBuffer(firstClipBuffer, {
+                        noiseStartSec: safeStart,
+                        noiseDurationSec: safeDuration,
+                        amount: fx.vocal.spectralDenoiseAmount,
+                        fftSize: 2048,
+                      });
+                      onReplaceClipBuffer(track.id, firstClip.id, denoised, '_Denoised');
+                      setDspStatusMsg(`Spectral noise reduction rendered to ${firstClip.name}.`);
+                    }}
+                    className="shrink-0 px-3 py-2 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    Render Denoise
+                  </button>
+                </div>
+                {dspStatusMsg && <p role="status" className="text-xs text-emerald-300">{dspStatusMsg}</p>}
               </div>
             </div>
           </div>
