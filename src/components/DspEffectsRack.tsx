@@ -2067,16 +2067,11 @@ export function DspEffectsRack({
               const clip = track.clips.find((item) => item.id === selectedClipId) ?? track.clips[0];
               const buffer = clip ? sources[clip.sourceId] : undefined;
               if (!clip || !buffer) {
-                setDspStatusMsg('Select a clip with decoded audio before rendering Advanced FX.');
-                return;
+                throw new Error('Select a clip with decoded audio before rendering Advanced FX.');
               }
-              try {
-                const output = await renderAdvancedFxBuffer(buffer, fx.advanced, bpm);
-                onReplaceClipBuffer(track.id, clip.id, output, '_AdvancedFX');
-                setDspStatusMsg(`Rendered Advanced FX chain to ${clip.name}.`);
-              } catch (error) {
-                setDspStatusMsg(error instanceof Error ? error.message : 'Advanced FX render failed.');
-              }
+              const output = await renderAdvancedFxBuffer(buffer, fx.advanced, bpm);
+              onReplaceClipBuffer(track.id, clip.id, output, '_AdvancedFX');
+              setDspStatusMsg(`Rendered Advanced FX chain to ${clip.name}.`);
             }}
             onRenderHarmonizer={() => {
               const clip = track.clips.find((item) => item.id === selectedClipId) ?? track.clips[0];
