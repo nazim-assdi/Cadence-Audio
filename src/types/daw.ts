@@ -225,6 +225,67 @@ export interface PhaseAlignState {
   lastScore: number | null;
 }
 
+export interface AdvancedFxState {
+  dePlosiveEnabled: boolean;
+  dePlosiveCutoffHz: number;
+  deReverbEnabled: boolean;
+  deReverbThresholdDb: number;
+  deReverbReductionDb: number;
+  vocoderEnabled: boolean;
+  vocoderCarrier: 'sawtooth' | 'square';
+  vocoderFrequencyHz: number;
+  vocoderMix: number;
+  vocoderBands: number;
+  ringModEnabled: boolean;
+  ringModFrequencyHz: number;
+  ringModMix: number;
+  autoPanEnabled: boolean;
+  autoPanRateHz: number;
+  autoPanDepth: number;
+  tremoloEnabled: boolean;
+  tremoloRateHz: number;
+  tremoloDepth: number;
+  bitcrusherEnabled: boolean;
+  bitcrusherBits: number;
+  bitcrusherSampleRate: number;
+  envelopeFollowerEnabled: boolean;
+  envelopeFollowerAttackMs: number;
+  envelopeFollowerReleaseMs: number;
+  envelopeFollowerDepth: number;
+  subBassEnabled: boolean;
+  subBassFrequencyHz: number;
+  subBassMix: number;
+  vocalDoublerEnabled: boolean;
+  vocalDoublerDelayMs: number;
+  vocalDoublerDetuneCents: number;
+  vocalDoublerMix: number;
+  vinylEnabled: boolean;
+  vinylCrackle: number;
+  vinylWow: number;
+  vinylNoise: number;
+  resonatorEnabled: boolean;
+  resonatorFrequencyHz: number;
+  resonatorQ: number;
+  resonatorMix: number;
+  envelopeShaperEnabled: boolean;
+  envelopeShaperThresholdDb: number;
+  envelopeShaperReleaseMs: number;
+  harmonizerEnabled: boolean;
+  harmonizerSemitones: number;
+  harmonizerMix: number;
+  dynamicEqEnabled: boolean;
+  dynamicEqFrequencyHz: number;
+  dynamicEqThresholdDb: number;
+  dynamicEqRangeDb: number;
+  tubeEnabled: boolean;
+  tubeDrive: number;
+  tubeMix: number;
+  multiTapEnabled: boolean;
+  multiTapFeedback: number;
+  multiTapMix: number;
+  multiTapDivision: '1/4' | '1/8' | '1/8D' | '1/16';
+}
+
 export interface TrackFxState {
   eqEnabled: boolean;
   eqBands: EqBand[];
@@ -237,6 +298,7 @@ export interface TrackFxState {
   analog: AnalogStereoState;
   transient: TransientShaperState;
   phaseAlign: PhaseAlignState;
+  advanced: AdvancedFxState;
 }
 
 export interface AudioClip {
