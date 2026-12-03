@@ -704,11 +704,13 @@ export default function App() {
       if (!isDawProject(parsed)) throw new Error('Invalid or unsupported project JSON file.');
       audioEngine.stop();
       setIsPlaying(false);
-      setProject(parsed);
+      const migratedProject = normalizeProjectFx(parsed);
+      setProject(migratedProject);
       setRecordedTakes([]);
       setHistoryPast([]);
       setHistoryFuture([]);
-      if (parsed.tracks[0]) setSelectedTrackId(parsed.tracks[0].id);
+      if (migratedProject.tracks[0]) setSelectedTrackId(migratedProject.tracks[0].id);
+      setSelectedClipId(migratedProject.tracks[0]?.clips[0]?.id ?? null);
       const missing = [
         ...new Set(migratedProject.tracks.flatMap((track) => track.clips.map((clip) => clip.sourceId))),
       ].filter((sourceId) => !audioEngine.getSourceBuffer(sourceId));
