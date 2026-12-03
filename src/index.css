@@ -315,3 +315,22 @@ input[type="range"].studio-fader::-webkit-slider-thumb {
 [class*="border-sky-500/"] {
   border-color: rgba(169, 101, 45, 0.32) !important;
 }
+
+
+/* Notification banner and active control buttons */
+[class*="bg-[#181E29]"] {
+  background-color: #F3E7D7 !important;
+}
+[class~="bg-amber-500"] {
+  background-color: var(--studio-accent-strong) !important;
+}
+[class*="hover:bg-amber-400"]:hover {
+  background-color: #C9874B !important;
+}
+
+/* Gentle elevation for cards without adding heavy borders */
+section.rounded-lg,
+section.rounded {
+  border-color: var(--studio-border);
+  box-shadow: 0 1px 3px rgba(69, 57, 39, 0.045);
+}
