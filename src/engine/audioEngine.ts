@@ -1485,6 +1485,29 @@ export class StudioAudioEngine {
         }
       }
 
+      if (track.fx.vocal.deEsserEnabled) {
+        const low = offline.createBiquadFilter();
+        low.type = 'lowpass';
+        low.frequency.value = track.fx.vocal.deEsserFreqHz;
+        low.Q.value = Math.SQRT1_2;
+        const high = offline.createBiquadFilter();
+        high.type = 'highpass';
+        high.frequency.value = track.fx.vocal.deEsserFreqHz;
+        high.Q.value = Math.SQRT1_2;
+        const sibilanceComp = offline.createDynamicsCompressor();
+        sibilanceComp.threshold.value = track.fx.vocal.deEsserThresholdDb;
+        sibilanceComp.ratio.value = 5.5;
+        sibilanceComp.attack.value = 0.002;
+        sibilanceComp.release.value = 0.065;
+        const sum = offline.createGain();
+        prev.connect(low);
+        prev.connect(high);
+        low.connect(sum);
+        high.connect(sibilanceComp);
+        sibilanceComp.connect(sum);
+        prev = sum;
+      }
+
       if (track.fx.compressor.enabled) {
         const comp = offline.createDynamicsCompressor();
         comp.threshold.value = track.fx.compressor.thresholdDb;
@@ -1493,6 +1516,65 @@ export class StudioAudioEngine {
         comp.release.value = track.fx.compressor.releaseMs / 1000;
         prev.connect(comp);
         prev = comp;
+        const makeup = offline.createGain();
+        makeup.gain.value = dbToLinear(track.fx.compressor.makeupDb);
+        prev.connect(makeup);
+        prev = makeup;
+      }
+
+      if (track.fx.multiband.enabled) {
+        const multi = track.fx.multiband;
+        const low = offline.createBiquadFilter();
+        low.type = 'lowpass';
+        low.frequency.value = multi.lowCrossoverHz;
+        low.Q.value = Math.SQRT1_2;
+        const midHigh = offline.createBiquadFilter();
+        midHigh.type = 'highpass';
+        midHigh.frequency.value = multi.lowCrossoverHz;
+        midHigh.Q.value = Math.SQRT1_2;
+        const midLow = offline.createBiquadFilter();
+        midLow.type = 'lowpass';
+        midLow.frequency.value = multi.highCrossoverHz;
+        midLow.Q.value = Math.SQRT1_2;
+        const high = offline.createBiquadFilter();
+        high.type = 'highpass';
+        high.frequency.value = multi.highCrossoverHz;
+        high.Q.value = Math.SQRT1_2;
+        const bandSum = offline.createGain();
+        const lowComp = offline.createDynamicsCompressor();
+        const midComp = offline.createDynamicsCompressor();
+        const highComp = offline.createDynamicsCompressor();
+        for (const [bandComp, threshold] of [
+          [lowComp, multi.lowThresholdDb],
+          [midComp, multi.midThresholdDb],
+          [highComp, multi.highThresholdDb],
+        ] as const) {
+          bandComp.threshold.value = threshold;
+          bandComp.ratio.value = 2.6;
+          bandComp.knee.value = 4;
+          bandComp.attack.value = 0.012;
+          bandComp.release.value = 0.12;
+        }
+        const lowGain = offline.createGain();
+        const midGain = offline.createGain();
+        const highGain = offline.createGain();
+        lowGain.gain.value = dbToLinear(multi.lowGainDb);
+        midGain.gain.value = dbToLinear(multi.midGainDb);
+        highGain.gain.value = dbToLinear(multi.highGainDb);
+        prev.connect(low);
+        prev.connect(midHigh);
+        prev.connect(high);
+        low.connect(lowComp);
+        lowComp.connect(lowGain);
+        lowGain.connect(bandSum);
+        midHigh.connect(midLow);
+        midLow.connect(midComp);
+        midComp.connect(midGain);
+        midGain.connect(bandSum);
+        high.connect(highComp);
+        highComp.connect(highGain);
+        highGain.connect(bandSum);
+        prev = bandSum;
       }
 
       if (track.fx.analog.saturationEnabled) {
@@ -1507,8 +1589,148 @@ export class StudioAudioEngine {
         prev = sat;
       }
 
-      prev.connect(panner);
+      if (track.fx.gateLimiter.limiterEnabled) {
+        const trackLimiter = offline.createDynamicsCompressor();
+        trackLimiter.threshold.value = track.fx.gateLimiter.limiterCeilingDb;
+        trackLimiter.knee.value = 0;
+        trackLimiter.ratio.value = 20;
+        trackLimiter.attack.value = 0.001;
+        trackLimiter.release.value = 0.06;
+        prev.connect(trackLimiter);
+        prev = trackLimiter;
+      }
+
+      if (track.fx.analog.exciterEnabled) {
+        const dry = offline.createGain();
+        const highPass = offline.createBiquadFilter();
+        highPass.type = 'highpass';
+        highPass.frequency.value = track.fx.analog.exciterFreqHz;
+        const shaper = offline.createWaveShaper();
+        shaper.oversample = '4x';
+        shaper.curve = makeWdfSaturationCurve(
+          Math.max(0.08, track.fx.analog.exciterDrive * 1.8),
+          track.fx.analog.bias ?? 0.08,
+          track.fx.analog.circuitModel ?? 'tape-hysteresis'
+        );
+        const wet = offline.createGain();
+        wet.gain.value = track.fx.analog.exciterDrive * 0.38;
+        const sum = offline.createGain();
+        prev.connect(dry);
+        dry.connect(sum);
+        prev.connect(highPass);
+        highPass.connect(shaper);
+        shaper.connect(wet);
+        wet.connect(sum);
+        prev = sum;
+      }
+
+      if (track.fx.spatial.modulationEnabled) {
+        const spatialFx = track.fx.spatial;
+        const dry = offline.createGain();
+        dry.gain.value = 0.72;
+        const modSum = offline.createGain();
+        prev.connect(dry);
+        dry.connect(modSum);
+        const oscillator = offline.createOscillator();
+        oscillator.frequency.value = spatialFx.modulationRateHz;
+        const depth = offline.createGain();
+        const isPhaser = spatialFx.modulationType === 'phaser';
+        const isFlanger = spatialFx.modulationType === 'flanger';
+        depth.gain.value = (isPhaser ? 420 : isFlanger ? 0.0022 : 0.008) * spatialFx.modulationDepth;
+        oscillator.connect(depth);
+        if (isPhaser) {
+          let phaserPrev: AudioNode = prev;
+          for (const [index, frequency] of [350, 700, 1400, 2800].entries()) {
+            const allpass = offline.createBiquadFilter();
+            allpass.type = 'allpass';
+            allpass.frequency.value = frequency;
+            allpass.Q.value = 0.7;
+            depth.connect(allpass.frequency);
+            phaserPrev.connect(allpass);
+            phaserPrev = allpass;
+          }
+          const wet = offline.createGain();
+          wet.gain.value = 0.34;
+          phaserPrev.connect(wet);
+          wet.connect(modSum);
+        } else {
+          const delay = offline.createDelay(0.1);
+          delay.delayTime.value = isFlanger ? 0.004 : 0.018;
+          depth.connect(delay.delayTime);
+          prev.connect(delay);
+          const wet = offline.createGain();
+          wet.gain.value = 0.34;
+          delay.connect(wet);
+          wet.connect(modSum);
+        }
+        oscillator.start(0);
+        prev = modSum;
+      }
+
+      const analogFx = track.fx.analog;
+      const width = analogFx.imagerEnabled ? Math.max(0, Math.min(2, analogFx.stereoWidth)) : 1;
+      const midGain = dbToLinear(analogFx.midSideBalanceDb ?? 0);
+      const splitter = offline.createChannelSplitter(2);
+      const merger = offline.createChannelMerger(2);
+      const matrix = [
+        offline.createGain(),
+        offline.createGain(),
+        offline.createGain(),
+        offline.createGain(),
+      ];
+      matrix[0].gain.value = 0.5 * (midGain + width);
+      matrix[1].gain.value = 0.5 * (midGain - width);
+      matrix[2].gain.value = 0.5 * (midGain - width);
+      matrix[3].gain.value = 0.5 * (midGain + width);
+      prev.connect(splitter);
+      splitter.connect(matrix[0], 0);
+      splitter.connect(matrix[1], 1);
+      splitter.connect(matrix[2], 0);
+      splitter.connect(matrix[3], 1);
+      matrix[0].connect(merger, 0, 0);
+      matrix[1].connect(merger, 0, 0);
+      matrix[2].connect(merger, 0, 1);
+      matrix[3].connect(merger, 0, 1);
+      merger.connect(panner);
+
       panner.connect(masterGain);
+
+      const spatial = track.fx.spatial;
+      const reverbAmount = Math.max(0, Math.min(1, track.sendReverb + (spatial.reverbEnabled ? spatial.reverbMix : 0)));
+      if (reverbAmount > 0) {
+        const send = offline.createGain();
+        send.gain.value = reverbAmount;
+        const predelay = offline.createDelay(0.25);
+        predelay.delayTime.value = Math.max(0, Math.min(0.24, spatial.reverbPreDelayMs / 1000));
+        const convolver = offline.createConvolver();
+        convolver.buffer = createImpulseResponse(offline, spatial.reverbDecaySec);
+        const ret = offline.createGain();
+        ret.gain.value = 1;
+        panner.connect(send);
+        send.connect(predelay);
+        predelay.connect(convolver);
+        convolver.connect(ret);
+        ret.connect(masterGain);
+      }
+
+      const delayAmount = Math.max(0, Math.min(1, track.sendDelay + (spatial.delayEnabled ? spatial.delayMix : 0)));
+      if (delayAmount > 0) {
+        const send = offline.createGain();
+        send.gain.value = delayAmount;
+        const delay = offline.createDelay(2.0);
+        const feedback = offline.createGain();
+        const ret = offline.createGain();
+        const beats = ({ '1/4': 1, '1/8': 0.5, '1/8D': 0.75, '1/16': 0.25 } as const)[spatial.delaySyncDivision] ?? 0.5;
+        delay.delayTime.value = Math.max(0.001, Math.min(1.95, (60 / project.bpm) * beats));
+        feedback.gain.value = Math.max(0, Math.min(0.85, spatial.delayFeedback));
+        ret.gain.value = 0.8;
+        panner.connect(send);
+        send.connect(delay);
+        delay.connect(feedback);
+        feedback.connect(delay);
+        delay.connect(ret);
+        ret.connect(masterGain);
+      }
 
       for (const clip of track.clips) {
         const srcBuf = this.sources[clip.sourceId];
