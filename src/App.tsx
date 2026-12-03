@@ -14,7 +14,7 @@ import type {
   WorkspaceView,
 } from './types/daw';
 import { formatCountInBeatLabel } from './dsp/recordingUtils';
-import { createDefaultTrackFx, createInitialProject } from './engine/defaultPresets';
+import { createDefaultTrackFx, createInitialProject, normalizeProjectFx } from './engine/defaultPresets';
 import { audioEngine } from './engine/audioEngine';
 import { separateStemsMidSide } from './dsp/midSide';
 import { splitClipAtTime } from './engine/timelineMath';
@@ -686,12 +686,13 @@ export default function App() {
         audioEngine.replaceSourceBuffers(loaded.sources);
         setSources({ ...loaded.sources });
         setIsPlaying(false);
-        setProject(loaded.project);
+        const migratedProject = normalizeProjectFx(loaded.project);
+        setProject(migratedProject);
         setRecordedTakes(loaded.recordedTakes);
         setHistoryPast([]);
         setHistoryFuture([]);
-        if (loaded.project.tracks[0]) setSelectedTrackId(loaded.project.tracks[0].id);
-        setSelectedClipId(loaded.project.tracks[0]?.clips[0]?.id ?? null);
+        if (migratedProject.tracks[0]) setSelectedTrackId(migratedProject.tracks[0].id);
+        setSelectedClipId(migratedProject.tracks[0]?.clips[0]?.id ?? null);
         showNotice(
           `Loaded "${loaded.project.name}" with ${Object.keys(loaded.sources).length} audio source(s).`
         );
@@ -709,7 +710,7 @@ export default function App() {
       setHistoryFuture([]);
       if (parsed.tracks[0]) setSelectedTrackId(parsed.tracks[0].id);
       const missing = [
-        ...new Set(parsed.tracks.flatMap((track) => track.clips.map((clip) => clip.sourceId))),
+        ...new Set(migratedProject.tracks.flatMap((track) => track.clips.map((clip) => clip.sourceId))),
       ].filter((sourceId) => !audioEngine.getSourceBuffer(sourceId));
       setSources({ ...audioEngine.getAllSources() });
       showNotice(
