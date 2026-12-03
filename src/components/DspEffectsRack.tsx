@@ -19,6 +19,7 @@ interface DspEffectsRackProps {
   tracks: Track[];
   sources: Record<string, AudioBuffer>;
   selectedTrackId: string;
+  selectedClipId: string | null;
   gainReductionDb: Record<string, number>;
   nodeGraph: ModularNodeGraph;
   onSelectTrack: (trackId: string) => void;
@@ -78,6 +79,7 @@ export function DspEffectsRack({
   tracks,
   sources,
   selectedTrackId,
+  selectedClipId,
   gainReductionDb,
   nodeGraph,
   onSelectTrack,
@@ -102,7 +104,7 @@ export function DspEffectsRack({
   const track = tracks.find((t) => t.id === selectedTrackId) ?? tracks[0];
   if (!track) return null;
   const fx = track.fx;
-  const firstClip = track.clips[0];
+  const firstClip = track.clips.find((clip) => clip.id === selectedClipId) ?? track.clips[0];
   const firstClipBuffer = firstClip ? sources[firstClip.sourceId] : undefined;
 
   // 60fps Canvas for Real-Time FFT Spectrum + Biquad Magnitude Curve
