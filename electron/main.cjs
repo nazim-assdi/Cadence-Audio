@@ -1,4 +1,4 @@
-const { app, BrowserWindow, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, session, shell } = require('electron');
 const path = require('node:path');
 
 app.setName('Cadence Audio');
@@ -71,8 +71,8 @@ app.whenReady().then(() => {
     return permission === 'media';
   });
 
-  // No native application menu: the studio uses its own in-app toolbar.
-
+  // Remove the native application menu on every supported desktop platform.
+  Menu.setApplicationMenu(null);
 
   createWindow();
   app.on('activate', () => {
