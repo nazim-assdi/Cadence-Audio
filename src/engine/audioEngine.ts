@@ -833,6 +833,13 @@ export class StudioAudioEngine {
           worklet.onprocessorerror = () => {
             this.advancedFxRealtimeReady = false;
           };
+          if (this.isPlaying) {
+            worklet.port.postMessage({
+              type: 'transport',
+              playing: true,
+              startTimeSec: this.getCurrentTimeSec(),
+            });
+          }
         } catch (error) {
           console.warn('Could not create Advanced FX worklet for track:', track.id, error);
           continue;
