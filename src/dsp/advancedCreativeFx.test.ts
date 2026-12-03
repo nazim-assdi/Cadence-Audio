@@ -30,9 +30,9 @@ describe('advanced creative effects DSP', () => {
   it('comb filter creates an echo at the selected delay offset', () => {
     const input = new Float32Array(24);
     input[0] = 1;
-    const output = combFilterSamples(input, 1000, 5, 0, 1);
+    const output = combFilterSamples(input, 1000, 5, 0.5, 1);
     assert.equal(output[0], 1);
-    assert.equal(output[5], 1);
+    assert.equal(output[5], 0.5);
     assert.equal(output[4], 0);
   });
 
@@ -61,7 +61,7 @@ describe('advanced creative effects DSP', () => {
     for (let i = 100; i < 180; i++) input[i] = 0.8;
     const output = transientGateSamples(input, 1000, -18, 20, 20);
     assert.ok(output[500] < input[500] * 0.25);
-    assert.equal(input[500], 0.002);
+    assert.ok(Math.abs(input[500] - 0.002) < 1e-7);
   });
 
   it('downward expander attenuates material below its threshold', () => {
