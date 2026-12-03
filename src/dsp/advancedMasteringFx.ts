@@ -33,7 +33,7 @@ export function subHarmonicAlignSamples(
   const r = right.subarray(0, length);
   const lowL = lowpass(l, sampleRate, cutoffHz);
   const lowR = lowpass(r, sampleRate, cutoffHz);
-  const maxLag = clamp(Math.round(sampleRate * maxDelayMs / 1000), 0, Math.min(256, Math.floor(length / 8)));
+  const maxLag = clamp(Math.round(sampleRate * maxDelayMs / 1000), 0, Math.min(512, Math.floor(length / 8)));
   let bestLag = 0;
   let bestScore = -Infinity;
   const stride = Math.max(1, Math.floor(sampleRate / 12000));
@@ -55,7 +55,7 @@ export function subHarmonicAlignSamples(
   for (let i = 0; i < length; i++) {
     const alignedLowL = lowL[i];
     const alignedLowR = interpolate(lowR, i + bestLag);
-    outL[i] = l[i] + (alignedLowL - l[i]) * wet;
+    outL[i] = l[i] + (alignedLowL - lowL[i]) * wet;
     outR[i] = r[i] + (alignedLowR - lowR[i]) * wet;
   }
   return { left: outL, right: outR, offsetSamples: bestLag };
