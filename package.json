@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/dsp/advancedCreativeFx.test.ts src/dsp/advancedMasteringFx.test.ts src/dsp/spectralNoiseReduction.test.ts src/dsp/audioTools.test.ts src/dsp/dspAndTimeline.test.ts src/dsp/pureDspPhase3.test.ts src/dsp/recordingUtils.test.ts src/dsp/spatialAndPost.test.ts",
+    "test": "tsx --test src/dsp/advancedCreativeFx.test.ts src/dsp/advancedMasteringFx.test.ts src/dsp/advancedMasteringFx.final.test.ts src/dsp/spectralNoiseReduction.test.ts src/dsp/audioTools.test.ts src/dsp/dspAndTimeline.test.ts src/dsp/pureDspPhase3.test.ts src/dsp/recordingUtils.test.ts src/dsp/spatialAndPost.test.ts",
     "desktop": "electron .",
     "dist:win": "electron-builder --win nsis --x64 --publish never",
     "dist:linux": "electron-builder --linux AppImage deb --x64 --publish never"
