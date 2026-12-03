@@ -1,17 +1,48 @@
 @import "tailwindcss";
-@custom-variant dark (&:where(.dark, .dark *));
 
+/*
+ * Cadence Audio — single Eye-Comfort appearance.
+ * Warm ivory surfaces, soft sage-charcoal text and muted copper controls.
+ * There is intentionally no dark/light theme switch.
+ */
 @layer base {
   :root {
+    color-scheme: light;
     --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-sans: 'Manrope', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    --studio-canvas: #F1EFE8;
+    --studio-surface: #F9F7F1;
+    --studio-panel: #EEEAE1;
+    --studio-panel-raised: #E8E3D9;
+    --studio-control: #E2DDD2;
+    --studio-border: rgba(83, 78, 65, 0.17);
+    --studio-text: #353A33;
+    --studio-muted: #697066;
+    --studio-subtle: #7A7F74;
+    --studio-accent: #A9652D;
+    --studio-accent-strong: #B97336;
+    --studio-accent-soft: rgba(169, 101, 45, 0.13);
+  }
+
+  * {
+    scrollbar-color: #C9C2B5 #ECE8DF;
+  }
+
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    background: var(--studio-canvas);
   }
 
   body {
+    margin: 0;
     font-family: var(--font-sans);
-    background-color: #0E1014;
-    color: #E6E8EC;
+    background-color: var(--studio-canvas);
+    color: var(--studio-text);
+    color-scheme: light;
     overflow-x: hidden;
   }
 
@@ -23,62 +54,203 @@
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
+
+  button, input, select, textarea {
+    font: inherit;
+  }
+
+  input, select, textarea {
+    color-scheme: light;
+  }
+
+  ::selection {
+    color: #49321F;
+    background: rgba(190, 128, 69, 0.22);
+  }
 }
 
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
+/* Main workspace and deepest canvas surfaces */
+[class*="bg-[#0E1014]"],
+[class*="bg-[#0D0F13]"] {
+  background-color: var(--studio-canvas) !important;
+}
+
+/* Top bars, view headers and primary panels */
+[class*="bg-[#12151B]"],
+[class*="bg-[#15181F]"],
+[class*="bg-[#14171F]"],
+[class*="bg-[#14171E]"],
+[class*="bg-[#13161D]"],
+[class*="bg-[#13161E]"],
+[class*="bg-[#101218]"],
+[class*="bg-[#101319]"] {
+  background-color: var(--studio-surface) !important;
+}
+
+/* Secondary panels, track rows, button wells and cards */
+[class*="bg-[#1F242F]"],
+[class*="bg-[#1B202A]"],
+[class*="bg-[#1B212C]"],
+[class*="bg-[#171B23]"],
+[class*="bg-[#171B24]"],
+[class*="bg-[#181C24]"],
+[class*="bg-[#151922]"],
+[class*="bg-[#121722]"],
+[class*="bg-[#222834]"],
+[class*="bg-[#222733]"],
+[class*="bg-[#242A37]"],
+[class*="bg-[#252A36]"],
+[class*="bg-[#272D3A]"],
+[class*="bg-[#2A303E]"],
+[class*="bg-[#2A3140]"],
+[class*="bg-[#2C3242]"],
+[class*="bg-[#161A23]"],
+[class*="bg-[#181D27]"] {
+  background-color: var(--studio-panel-raised) !important;
+}
+
+/* Recessed controls, meters and small editor wells */
+[class*="bg-[#090B0E]"],
+[class*="bg-[#090B0F]"],
+[class*="bg-[#0A0C10]"],
+[class*="bg-[#080A0D]"],
+[class*="bg-[#0B0D11]"],
+[class*="bg-[#0B0D12]"] {
+  background-color: var(--studio-control) !important;
+}
+
+/* Warm, restrained copper primary action */
+[class*="bg-[#F59E0B]"] {
+  background-color: var(--studio-accent-strong) !important;
+}
+[class*="hover:bg-[#FBBF24]"]:hover,
+[class*="bg-[#FBBF24]"] {
+  background-color: #C9874B !important;
+}
+
+/* Fixed dark-theme text values remapped for light surfaces */
+[class*="text-[#F3F4F6]"],
+[class*="text-[#E6E8EC]"],
+[class*="text-[#E5E7EB]"],
+[class*="text-white"] {
+  color: var(--studio-text) !important;
+}
+[class*="text-[#D1D5DB]"] {
+  color: #4F554C !important;
+}
+[class*="text-[#9CA3AF]"] {
+  color: var(--studio-muted) !important;
+}
+[class*="text-[#6B7280]"] {
+  color: var(--studio-subtle) !important;
+}
+[class*="text-[#F59E0B]"] {
+  color: var(--studio-accent) !important;
+}
+[class*="text-[#0E1014]"] {
+  color: #FFF9F0 !important;
+}
+[class*="text-amber-100"],
+[class*="text-amber-200"],
+[class*="text-amber-300"] {
+  color: #855126 !important;
+}
+
+/* Replace pale-on-dark hairlines with visible, gentle dividers */
+[class*="border-white/"],
+[class*="border-[#090B0E]"] {
+  border-color: var(--studio-border) !important;
+}
+[class*="border-[#F59E0B]"],
+[class*="border-amber-500/"] {
+  border-color: rgba(169, 101, 45, 0.38) !important;
+}
+
+/* Selected states and hover feedback */
+[class*="bg-amber-500/10"],
+[class*="bg-amber-500/15"],
+[class*="bg-amber-500/20"] {
+  background-color: var(--studio-accent-soft) !important;
+}
+[class*="hover:bg-[#2A303E]"]:hover,
+[class*="hover:bg-[#2C3242]"]:hover,
+[class*="hover:bg-[#252A36]"]:hover,
+[class*="hover:bg-[#242A37]"]:hover {
+  background-color: #DDD7CC !important;
+}
+[class*="hover:text-[#E6E8EC]"]:hover,
+[class*="hover:text-white"]:hover {
+  color: #30362F !important;
+}
+[class*="hover:text-[#F59E0B]"]:hover {
+  color: #8F5428 !important;
+}
+
+/* Consistent input fields and native dropdowns */
+input:not([type="range"]),
+select,
+textarea {
+  background-color: #FBF9F4;
+  color: #343A32;
+  border-color: rgba(83, 78, 65, 0.24);
+}
+input::placeholder,
+textarea::placeholder {
+  color: #85877D;
+  opacity: 1;
+}
+option {
+  color: #343A32;
+  background: #FBF9F4;
 }
 
 /* Studio Precision Scrollbars */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 9px;
+  height: 9px;
 }
-
 ::-webkit-scrollbar-track {
-  background: #0E1014;
+  background: #ECE8DF;
 }
-
 ::-webkit-scrollbar-thumb {
-  background: #272B36;
-  border-radius: 4px;
+  background: #C9C2B5;
+  border: 2px solid #ECE8DF;
+  border-radius: 8px;
 }
-
 ::-webkit-scrollbar-thumb:hover {
-  background: #383E4E;
+  background: #AFA696;
 }
 
-/* Precision DAW Range Sliders */
+/* Eye-comfort range sliders */
 input[type="range"].studio-slider {
   -webkit-appearance: none;
   appearance: none;
   background: transparent;
   cursor: pointer;
 }
-
 input[type="range"].studio-slider::-webkit-slider-runnable-track {
-  height: 4px;
-  background: #252A34;
-  border-radius: 2px;
+  height: 5px;
+  background: #D7D1C6;
+  border-radius: 4px;
 }
-
 input[type="range"].studio-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 12px;
-  height: 12px;
-  border-radius: 2px;
-  background: #E6E8EC;
-  border: 1px solid #0E1014;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #A9652D;
+  border: 2px solid #FBF9F4;
   margin-top: -4px;
-  transition: background-color 120ms ease;
+  box-shadow: 0 1px 3px rgba(66, 53, 37, 0.18);
+  transition: background-color 120ms ease, transform 120ms ease;
 }
-
 input[type="range"].studio-slider::-webkit-slider-thumb:hover {
-  background: #F59E0B;
+  background: #8F5428;
+  transform: scale(1.08);
 }
 
-/* Vertical Fader Styling */
+/* Mixer faders keep their familiar vertical feel without a black trough */
 input[type="range"].studio-fader {
   writing-mode: vertical-lr;
   direction: rtl;
@@ -87,22 +259,25 @@ input[type="range"].studio-fader {
   background: transparent;
   cursor: ns-resize;
 }
-
 input[type="range"].studio-fader::-webkit-slider-runnable-track {
-  width: 6px;
-  background: #0A0C10;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 3px;
+  width: 7px;
+  background: #D7D1C6;
+  border: 1px solid rgba(83, 78, 65, 0.2);
+  border-radius: 5px;
 }
-
 input[type="range"].studio-fader::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 22px;
+  width: 23px;
   height: 14px;
-  border-radius: 2px;
-  background: linear-gradient(180deg, #D1D5DB 0%, #9CA3AF 50%, #6B7280 100%);
-  border: 1px solid #111318;
+  border-radius: 4px;
+  background: linear-gradient(180deg, #C9C2B5 0%, #AFA696 100%);
+  border: 1px solid #8F887C;
   margin-left: -9px;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.6);
+  box-shadow: 0 1px 3px rgba(56, 48, 36, 0.18);
+}
+
+/* Clear keyboard focus on the warm studio palette */
+:focus-visible {
+  outline-color: #A9652D;
 }
