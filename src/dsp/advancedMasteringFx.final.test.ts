@@ -24,6 +24,29 @@ describe('final mastering DSP safety checks', () => {
     assert.ok(rms(result.right) > 0.001);
   });
 
+  it('sub-harmonic alignment preserves the upper-band content at full alignment mix', () => {
+    const sampleRate = 8000;
+    const left = new Float32Array(8000);
+    const right = new Float32Array(8000);
+    for (let i = 0; i < left.length; i++) {
+      left[i] = 0.25 * Math.sin(2 * Math.PI * 60 * i / sampleRate)
+        + 0.12 * Math.sin(2 * Math.PI * 1200 * i / sampleRate);
+      right[i] = 0.25 * Math.sin(2 * Math.PI * 60 * (i - 3) / sampleRate)
+        + 0.12 * Math.sin(2 * Math.PI * 1200 * i / sampleRate);
+    }
+    const output = subHarmonicAlignSamples(left, right, sampleRate, 100, 5, 1);
+    const highBandRms = (data: Float32Array) => {
+      let sum = 0;
+      for (let i = 0; i < data.length; i++) {
+        const difference = data[i] - (i > 0 ? data[i - 1] : 0);
+        sum += difference * difference;
+      }
+      return Math.sqrt(sum / data.length);
+    };
+    assert.ok(highBandRms(output.left) > 0.05);
+    assert.ok(highBandRms(output.right) > 0.05);
+  });
+
   it('click repair remains finite and preserves buffer length for continuous audio', () => {
     const input = new Float32Array(4096);
     for (let i = 0; i < input.length; i++) input[i] = Math.sin(2 * Math.PI * 330 * i / 16000) * 0.25;
