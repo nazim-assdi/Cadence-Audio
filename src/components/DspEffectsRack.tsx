@@ -54,7 +54,7 @@ const FX_TABS: { id: FxTab; label: string }[] = [
   { id: 'phaseTransient', label: 'Phase & Transients' },
   { id: 'patchbay', label: 'Patchbay & VST3' },
   { id: 'tuner', label: 'Chromatic Tuner' },
-  { id: 'advanced', label: 'Advanced FX · 16' },
+  { id: 'advanced', label: 'Advanced FX · 32' },
 ];
 
 function freqToX(freq: number, width: number): number {
