@@ -509,6 +509,8 @@ export interface Track {
   sendPreFader: boolean;
   clips: AudioClip[];
   fx: TrackFxState;
+  /** Advanced FX parameter automation, stored as normalized 0..1 keyframes keyed by AdvancedFxState field. */
+  fxAutomation?: Partial<Record<keyof AdvancedFxState, AutomationKeyframe[]>>;
   showAutomation: boolean;
   activeAutomationParam: AutomationParam;
   automation: Record<AutomationParam, AutomationKeyframe[]>;
