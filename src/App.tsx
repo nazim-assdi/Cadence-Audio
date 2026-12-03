@@ -1254,6 +1254,8 @@ export default function App() {
             selectedTrackId={selectedTrackId}
             selectedClipId={selectedClipId}
             bpm={project.bpm}
+            playheadSec={playheadSec}
+            isPlaying={isPlaying}
             gainReductionDb={meters.trackGainReductionDb}
             nodeGraph={project.nodeGraph}
             onSelectTrack={setSelectedTrackId}
