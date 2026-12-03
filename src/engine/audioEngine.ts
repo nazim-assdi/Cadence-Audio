@@ -38,6 +38,7 @@ interface TrackAudioNodes {
   deEsserLowPass: BiquadFilterNode;
   deEsserHighPass: BiquadFilterNode;
   deEsserCompressor: DynamicsCompressorNode;
+  deEsserWet: GainNode;
   deEsserSum: GainNode;
   multibandDry: GainNode;
   multibandSum: GainNode;
@@ -315,6 +316,7 @@ export class StudioAudioEngine {
     deEsserCompressor.ratio.value = 5;
     deEsserCompressor.attack.value = 0.002;
     deEsserCompressor.release.value = 0.065;
+    const deEsserWet = ctx.createGain();
     const deEsserSum = ctx.createGain();
 
     const multibandDry = ctx.createGain();
@@ -414,9 +416,10 @@ export class StudioAudioEngine {
     prev.connect(deEsserDry);
     prev.connect(deEsserLowPass);
     prev.connect(deEsserHighPass);
-    deEsserLowPass.connect(deEsserSum);
+    deEsserLowPass.connect(deEsserWet);
     deEsserHighPass.connect(deEsserCompressor);
-    deEsserCompressor.connect(deEsserSum);
+    deEsserCompressor.connect(deEsserWet);
+    deEsserWet.connect(deEsserSum);
     deEsserDry.connect(deEsserSum);
     deEsserSum.connect(compressor);
     compressor.connect(compressorMakeup);
@@ -500,6 +503,7 @@ export class StudioAudioEngine {
       deEsserLowPass,
       deEsserHighPass,
       deEsserCompressor,
+      deEsserWet,
       deEsserSum,
       multibandDry,
       multibandSum,
@@ -619,6 +623,7 @@ export class StudioAudioEngine {
 
       const vocal = track.fx.vocal;
       nodes.deEsserDry.gain.setTargetAtTime(vocal.deEsserEnabled ? 0 : 1, now, 0.015);
+      nodes.deEsserWet.gain.setTargetAtTime(vocal.deEsserEnabled ? 1 : 0, now, 0.015);
       nodes.deEsserLowPass.frequency.setTargetAtTime(vocal.deEsserFreqHz, now, 0.015);
       nodes.deEsserHighPass.frequency.setTargetAtTime(vocal.deEsserFreqHz, now, 0.015);
       nodes.deEsserCompressor.threshold.setTargetAtTime(vocal.deEsserThresholdDb, now, 0.015);
