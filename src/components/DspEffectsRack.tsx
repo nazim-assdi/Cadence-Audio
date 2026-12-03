@@ -12,6 +12,7 @@ import {
 } from '../dsp/analogWdfAndVocoder';
 import { audioEngine } from '../engine/audioEngine';
 import { denoiseAudioBuffer } from '../dsp/spectralNoiseReduction';
+import { renderAdvancedFxBuffer } from '../dsp/advancedFxRender';
 import { NodePatchbayView } from './NodePatchbayView';
 import { ChromaticTunerPanel } from './ChromaticTunerPanel';
 import { AdvancedEffectsPanel } from './AdvancedEffectsPanel';
@@ -21,6 +22,7 @@ interface DspEffectsRackProps {
   sources: Record<string, AudioBuffer>;
   selectedTrackId: string;
   selectedClipId: string | null;
+  bpm: number;
   gainReductionDb: Record<string, number>;
   nodeGraph: ModularNodeGraph;
   onSelectTrack: (trackId: string) => void;
@@ -83,6 +85,7 @@ export function DspEffectsRack({
   sources,
   selectedTrackId,
   selectedClipId,
+  bpm,
   gainReductionDb,
   nodeGraph,
   onSelectTrack,
@@ -2049,6 +2052,21 @@ export function DspEffectsRack({
               ...prev,
               advanced: { ...prev.advanced, ...patch },
             }))}
+            onRenderAdvanced={async () => {
+              const clip = track.clips.find((item) => item.id === selectedClipId) ?? track.clips[0];
+              const buffer = clip ? sources[clip.sourceId] : undefined;
+              if (!clip || !buffer) {
+                setDspStatusMsg('Select a clip with decoded audio before rendering Advanced FX.');
+                return;
+              }
+              try {
+                const output = await renderAdvancedFxBuffer(buffer, fx.advanced, bpm);
+                onReplaceClipBuffer(track.id, clip.id, output, '_AdvancedFX');
+                setDspStatusMsg(`Rendered Advanced FX chain to ${clip.name}.`);
+              } catch (error) {
+                setDspStatusMsg(error instanceof Error ? error.message : 'Advanced FX render failed.');
+              }
+            }}
             onRenderHarmonizer={() => {
               const clip = track.clips.find((item) => item.id === selectedClipId) ?? track.clips[0];
               const buffer = clip ? sources[clip.sourceId] : undefined;
