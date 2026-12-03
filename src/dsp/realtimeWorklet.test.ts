@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
@@ -8,11 +9,14 @@ const workletSource = readFileSync(
   'utf8'
 );
 
-function createProcessor() {
-  let Processor: new () => {
-    port: { onmessage: ((event: { data: Record<string, unknown> }) => void) | null };
-    process(inputs: Float32Array[][], outputs: Float32Array[][]): boolean;
-  } | undefined;
+type ProcessorInstance = {
+  port: { onmessage: ((event: { data: Record<string, unknown> }) => void) | null };
+  process(inputs: Float32Array[][], outputs: Float32Array[][]): boolean;
+};
+type ProcessorConstructor = new () => ProcessorInstance;
+
+function createProcessor(): ProcessorInstance {
+  let Processor: ProcessorConstructor | undefined;
 
   class MockAudioWorkletProcessor {
     port = {
@@ -24,7 +28,7 @@ function createProcessor() {
   runInNewContext(workletSource, {
     AudioWorkletProcessor: MockAudioWorkletProcessor,
     sampleRate: 48000,
-    registerProcessor: (name: string, constructor: typeof Processor) => {
+    registerProcessor: (name: string, constructor: ProcessorConstructor) => {
       assert.equal(name, 'cadence-advanced-fx');
       Processor = constructor;
     },
@@ -35,7 +39,7 @@ function createProcessor() {
 }
 
 function configure(
-  processor: ReturnType<typeof createProcessor>,
+  processor: ProcessorInstance,
   fx: Record<string, unknown>,
   automation: Record<string, unknown> = {},
   clipWindows: Array<{ startTimeSec: number; durationSec: number }> = []
@@ -49,7 +53,7 @@ function configure(
 }
 
 function renderBlock(
-  processor: ReturnType<typeof createProcessor>,
+  processor: ProcessorInstance,
   left: Float32Array,
   right = left
 ) {
