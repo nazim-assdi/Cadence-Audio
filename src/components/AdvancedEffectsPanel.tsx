@@ -106,9 +106,9 @@ export function AdvancedEffectsPanel({ value: fx, onChange, onRenderHarmonizer, 
       <div className="max-w-7xl mx-auto space-y-5">
         <div className="flex items-center justify-between flex-wrap gap-3">
           <div>
-            <h2 className="text-base font-semibold text-[#F3F4F6]">Advanced Creative FX</h2>
+            <h2 className="text-base font-semibold text-[#F3F4F6]">Advanced Creative FX · 32 Processors</h2>
             <p className="text-xs text-[#7D8795] mt-1">
-              16 additional processors · Track level · Settings are saved inside the project
+              Expanded studio DSP suite · Track level · Settings are saved inside the project
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -148,7 +148,7 @@ export function AdvancedEffectsPanel({ value: fx, onChange, onRenderHarmonizer, 
             <Slider label="Tail reduction" value={fx.deReverbReductionDb} min={0} max={30} unit=" dB" onChange={(v) => onChange({ deReverbReductionDb: v })} />
           </Card>
 
-          <Card title="3 · Vocoder" subtitle="Voice-controlled filterbank driven by an internal oscillator carrier." enabled={fx.vocoderEnabled} onToggle={(v) => onChange({ vocoderEnabled: v })}>
+          <Card title="4 · Vocoder & Talkbox" subtitle="Voice-controlled filterbank driven by an internal oscillator carrier." enabled={fx.vocoderEnabled} onToggle={(v) => onChange({ vocoderEnabled: v })}>
             <div className="grid grid-cols-2 gap-3">
               <label className="text-[11px] text-[#9CA3AF] space-y-1">
                 <span className="block">Carrier waveform</span>
@@ -158,8 +158,17 @@ export function AdvancedEffectsPanel({ value: fx, onChange, onRenderHarmonizer, 
               </label>
               <Slider label="Carrier frequency" value={fx.vocoderFrequencyHz} min={55} max={440} step={1} unit=" Hz" onChange={(v) => onChange({ vocoderFrequencyHz: v })} />
             </div>
-            <Slider label="Wet mix" value={fx.vocoderMix} min={0} max={1} step={0.01} unit="%" onChange={(v) => onChange({ vocoderMix: v })} />
+            <Slider label="Vocoder wet mix" value={fx.vocoderMix} min={0} max={1} step={0.01} onChange={(v) => onChange({ vocoderMix: v })} />
             <Slider label="Filter bands" value={fx.vocoderBands} min={4} max={16} step={1} onChange={(v) => onChange({ vocoderBands: v })} />
+            <div className="flex items-center justify-between border-t border-white/[0.08] pt-3">
+              <div>
+                <span className="text-xs text-[#D1D5DB]">Talkbox formant layer</span>
+                <p className="text-[10px] text-[#7D8795]">Formant emphasis over the carrier voice</p>
+              </div>
+              <Toggle value={fx.talkboxEnabled} onChange={(v) => onChange({ talkboxEnabled: v })} />
+            </div>
+            <Slider label="Mouth / vowel position" value={fx.talkboxFormant} min={0} max={1} step={0.01} onChange={(v) => onChange({ talkboxFormant: v })} />
+            <Slider label="Talkbox mix" value={fx.talkboxMix} min={0} max={1} step={0.01} onChange={(v) => onChange({ talkboxMix: v })} />
           </Card>
 
           <Card title="4 · Ring Modulator" subtitle="Multiplies the input by an oscillator for metallic and inharmonic tones." enabled={fx.ringModEnabled} onToggle={(v) => onChange({ ringModEnabled: v })}>
@@ -245,6 +254,130 @@ export function AdvancedEffectsPanel({ value: fx, onChange, onRenderHarmonizer, 
             <Slider label="Feedback" value={fx.multiTapFeedback} min={0} max={0.8} step={0.01} onChange={(v) => onChange({ multiTapFeedback: v })} />
             <Slider label="Wet mix" value={fx.multiTapMix} min={0} max={1} step={0.01} onChange={(v) => onChange({ multiTapMix: v })} />
           </Card>
+        </div>
+        <div className="border-t border-white/[0.08] pt-5 space-y-3">
+          <div>
+            <h3 className="text-sm font-semibold text-[#F3F4F6]">Expanded DSP Suite · 16 More Effects</h3>
+            <p className="text-[10px] text-[#7D8795] mt-1">Offline clip processing. Monophonic pitch tracking works best on an isolated vocal, lead or bass source.</p>
+          </div>
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+          <Card title="1 · Comb Filter" subtitle="Short self-delay with positive or negative feedback creates hollow, metallic notches and resonances." enabled={fx.combFilterEnabled} onToggle={(v) => onChange({ combFilterEnabled: v })}>
+            <Slider label="Delay time" value={fx.combFilterDelayMs} min={0.5} max={24} step={0.1} unit=" ms" onChange={(v) => onChange({ combFilterDelayMs: v })} />
+            <Slider label="Feedback" value={fx.combFilterFeedback} min={-0.95} max={0.95} step={0.01} onChange={(v) => onChange({ combFilterFeedback: v })} />
+            <Slider label="Mix" value={fx.combFilterMix} min={0} max={1} step={0.01} onChange={(v) => onChange({ combFilterMix: v })} />
+          </Card>
+
+          <Card title="2 · Frequency Shifter" subtitle="Hilbert single-sideband shifting moves partials by a fixed number of hertz, unlike musical semitone pitch shifting." enabled={fx.frequencyShifterEnabled} onToggle={(v) => onChange({ frequencyShifterEnabled: v })}>
+            <Slider label="Shift amount" value={fx.frequencyShiftHz} min={-1500} max={1500} step={1} unit=" Hz" onChange={(v) => onChange({ frequencyShiftHz: v })} />
+            <Slider label="Mix" value={fx.frequencyShiftMix} min={0} max={1} step={0.01} onChange={(v) => onChange({ frequencyShiftMix: v })} />
+          </Card>
+
+          <Card title="3 · Transient Modulator / Shaper" subtitle="Dedicated attack and sustain contour with adjustable release, separate from the standard track transient control." enabled={fx.transientModulatorEnabled} onToggle={(v) => onChange({ transientModulatorEnabled: v })}>
+            <Slider label="Attack" value={fx.transientModAttack} min={-1} max={1} step={0.01} onChange={(v) => onChange({ transientModAttack: v })} />
+            <Slider label="Sustain" value={fx.transientModSustain} min={-1} max={1} step={0.01} onChange={(v) => onChange({ transientModSustain: v })} />
+            <Slider label="Release" value={fx.transientModReleaseMs} min={20} max={800} step={5} unit=" ms" onChange={(v) => onChange({ transientModReleaseMs: v })} />
+            <Slider label="Mix" value={fx.transientModMix} min={0} max={1} step={0.01} onChange={(v) => onChange({ transientModMix: v })} />
+          </Card>
+
+          <Card title="5 · Ensemble / Dimension Chorus" subtitle="Multiple phase-offset modulated delay voices create a broad, smooth chorus field." enabled={fx.ensembleEnabled} onToggle={(v) => onChange({ ensembleEnabled: v })}>
+            <Slider label="Voices" value={fx.ensembleVoices} min={2} max={6} step={1} onChange={(v) => onChange({ ensembleVoices: v })} />
+            <Slider label="Modulation rate" value={fx.ensembleRateHz} min={0.05} max={3} step={0.01} unit=" Hz" onChange={(v) => onChange({ ensembleRateHz: v })} />
+            <Slider label="Delay depth" value={fx.ensembleDepthMs} min={1} max={18} step={0.1} unit=" ms" onChange={(v) => onChange({ ensembleDepthMs: v })} />
+            <Slider label="Mix" value={fx.ensembleMix} min={0} max={1} step={0.01} onChange={(v) => onChange({ ensembleMix: v })} />
+          </Card>
+
+          <Card title="6 · Sub-Bass Synthesizer" subtitle="Tracks upward zero-crossings of a monophonic source and generates a phase-continuous sub-octave layer." enabled={fx.subBassSynthEnabled} onToggle={(v) => onChange({ subBassSynthEnabled: v })}>
+            <Slider label="Minimum tracked note" value={fx.subBassSynthMinHz} min={28} max={100} step={1} unit=" Hz" onChange={(v) => onChange({ subBassSynthMinHz: v })} />
+            <Slider label="Tracking smoothness" value={fx.subBassSynthTracking} min={0} max={1} step={0.01} onChange={(v) => onChange({ subBassSynthTracking: v })} />
+            <Slider label="Sub level" value={fx.subBassSynthMix} min={0} max={0.6} step={0.01} onChange={(v) => onChange({ subBassSynthMix: v })} />
+          </Card>
+
+          <Card title="7 · Transient Gate / Envelope Gate" subtitle="Fast attack detector, hold and release pass drum hits while attenuating the spaces between them." enabled={fx.transientGateEnabled} onToggle={(v) => onChange({ transientGateEnabled: v })}>
+            <Slider label="Threshold" value={fx.transientGateThresholdDb} min={-65} max={-6} step={1} unit=" dB" onChange={(v) => onChange({ transientGateThresholdDb: v })} />
+            <Slider label="Hold" value={fx.transientGateHoldMs} min={0} max={300} step={1} unit=" ms" onChange={(v) => onChange({ transientGateHoldMs: v })} />
+            <Slider label="Release" value={fx.transientGateReleaseMs} min={10} max={800} step={5} unit=" ms" onChange={(v) => onChange({ transientGateReleaseMs: v })} />
+          </Card>
+
+          <Card title="8 · Feedback Delay Network" subtitle="Four interconnected delay lines with a Hadamard feedback matrix and damped high-frequency decay." enabled={fx.fdnEnabled} onToggle={(v) => onChange({ fdnEnabled: v })}>
+            <Slider label="Room / delay size" value={fx.fdnSizeMs} min={15} max={120} step={1} unit=" ms" onChange={(v) => onChange({ fdnSizeMs: v })} />
+            <Slider label="Feedback / decay" value={fx.fdnFeedback} min={0} max={0.88} step={0.01} onChange={(v) => onChange({ fdnFeedback: v })} />
+            <Slider label="Damping" value={fx.fdnDampingHz} min={800} max={16000} step={100} unit=" Hz" onChange={(v) => onChange({ fdnDampingHz: v })} />
+            <Slider label="Wet mix" value={fx.fdnMix} min={0} max={0.8} step={0.01} onChange={(v) => onChange({ fdnMix: v })} />
+          </Card>
+
+          <Card title="9 · Gate / Expander" subtitle="Downward expansion with a configurable ratio and attenuation range for noise-floor control." enabled={fx.gateExpanderEnabled} onToggle={(v) => onChange({ gateExpanderEnabled: v })}>
+            <Slider label="Threshold" value={fx.gateExpanderThresholdDb} min={-70} max={-8} step={1} unit=" dB" onChange={(v) => onChange({ gateExpanderThresholdDb: v })} />
+            <Slider label="Expansion ratio" value={fx.gateExpanderRatio} min={1} max={12} step={0.1} onChange={(v) => onChange({ gateExpanderRatio: v })} />
+            <Slider label="Maximum reduction" value={fx.gateExpanderRangeDb} min={0} max={60} step={1} unit=" dB" onChange={(v) => onChange({ gateExpanderRangeDb: v })} />
+            <Slider label="Attack" value={fx.gateExpanderAttackMs} min={0.5} max={80} step={0.5} unit=" ms" onChange={(v) => onChange({ gateExpanderAttackMs: v })} />
+            <Slider label="Release" value={fx.gateExpanderReleaseMs} min={10} max={1000} step={5} unit=" ms" onChange={(v) => onChange({ gateExpanderReleaseMs: v })} />
+          </Card>
+
+          <Card title="10 · De-Bigger / Low-Frequency Resonator" subtitle="A tunable low-end bell cut tightens boom around the selected bass resonance." enabled={fx.deBiggerEnabled} onToggle={(v) => onChange({ deBiggerEnabled: v })}>
+            <Slider label="Focus frequency" value={fx.deBiggerFrequencyHz} min={35} max={260} step={1} unit=" Hz" onChange={(v) => onChange({ deBiggerFrequencyHz: v })} />
+            <Slider label="Q / bandwidth" value={fx.deBiggerQ} min={0.5} max={8} step={0.1} onChange={(v) => onChange({ deBiggerQ: v })} />
+            <Slider label="Cut amount" value={fx.deBiggerCutDb} min={0} max={12} step={0.1} unit=" dB" onChange={(v) => onChange({ deBiggerCutDb: v })} />
+          </Card>
+
+          <Card title="11 · Envelope Filter / Auto-Wah" subtitle="An amplitude follower sweeps a resonant band-pass filter for funk guitar and animated sound design." enabled={fx.autoWahEnabled} onToggle={(v) => onChange({ autoWahEnabled: v })}>
+            <Slider label="Sensitivity" value={fx.autoWahSensitivity} min={0.1} max={2} step={0.01} onChange={(v) => onChange({ autoWahSensitivity: v })} />
+            <Slider label="Minimum frequency" value={fx.autoWahMinHz} min={100} max={1200} step={10} unit=" Hz" onChange={(v) => onChange({ autoWahMinHz: v })} />
+            <Slider label="Maximum frequency" value={fx.autoWahMaxHz} min={800} max={6000} step={25} unit=" Hz" onChange={(v) => onChange({ autoWahMaxHz: v })} />
+            <Slider label="Resonance Q" value={fx.autoWahQ} min={0.5} max={12} step={0.1} onChange={(v) => onChange({ autoWahQ: v })} />
+            <Slider label="Mix" value={fx.autoWahMix} min={0} max={1} step={0.01} onChange={(v) => onChange({ autoWahMix: v })} />
+          </Card>
+
+          <Card title="12 · Resonant Low-Pass / High-Pass" subtitle="Resonance and LFO cutoff movement create DJ sweeps and filter builds." enabled={fx.resonantFilterEnabled} onToggle={(v) => onChange({ resonantFilterEnabled: v })}>
+            <label className="block text-[11px] text-[#9CA3AF] space-y-1">
+              <span className="block">Filter topology</span>
+              <select value={fx.resonantFilterType} onChange={(e) => onChange({ resonantFilterType: e.target.value as AdvancedFxState['resonantFilterType'] })} className="w-full bg-[#0E1014] rounded border border-white/[0.1] px-2 py-1.5 text-[#E5E7EB]">
+                <option value="lowpass">Resonant low-pass</option><option value="highpass">Resonant high-pass</option>
+              </select>
+            </label>
+            <Slider label="Cutoff frequency" value={fx.resonantFilterCutoffHz} min={40} max={18000} step={10} unit=" Hz" onChange={(v) => onChange({ resonantFilterCutoffHz: v })} />
+            <Slider label="Resonance" value={fx.resonantFilterResonance} min={0.5} max={14} step={0.1} onChange={(v) => onChange({ resonantFilterResonance: v })} />
+            <Slider label="Sweep range" value={fx.resonantFilterSweepHz} min={0} max={12000} step={25} unit=" Hz" onChange={(v) => onChange({ resonantFilterSweepHz: v })} />
+            <Slider label="LFO rate" value={fx.resonantFilterRateHz} min={0.02} max={8} step={0.02} unit=" Hz" onChange={(v) => onChange({ resonantFilterRateHz: v })} />
+            <Slider label="Mix" value={fx.resonantFilterMix} min={0} max={1} step={0.01} onChange={(v) => onChange({ resonantFilterMix: v })} />
+          </Card>
+
+          <Card title="13 · Pitch Quantizer / Hard-Tune" subtitle="Monophonic autocorrelation pitch tracking snaps detected notes to the selected key and scale." enabled={fx.hardTuneEnabled} onToggle={(v) => onChange({ hardTuneEnabled: v })}>
+            <label className="block text-[11px] text-[#9CA3AF] space-y-1">
+              <span className="block">Root key</span>
+              <select value={fx.hardTuneKey} onChange={(e) => onChange({ hardTuneKey: e.target.value })} className="w-full bg-[#0E1014] rounded border border-white/[0.1] px-2 py-1.5 text-[#E5E7EB]">
+                {['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'].map((key) => <option key={key} value={key}>{key}</option>)}
+              </select>
+            </label>
+            <label className="block text-[11px] text-[#9CA3AF] space-y-1">
+              <span className="block">Scale</span>
+              <select value={fx.hardTuneScale} onChange={(e) => onChange({ hardTuneScale: e.target.value as AdvancedFxState['hardTuneScale'] })} className="w-full bg-[#0E1014] rounded border border-white/[0.1] px-2 py-1.5 text-[#E5E7EB]">
+                {['Major', 'Minor', 'Chromatic', 'Pentatonic'].map((scale) => <option key={scale} value={scale}>{scale}</option>)}
+              </select>
+            </label>
+            <Slider label="Retune speed" value={fx.hardTuneSpeedMs} min={1} max={200} step={1} unit=" ms" onChange={(v) => onChange({ hardTuneSpeedMs: v })} />
+            <Slider label="Correction mix" value={fx.hardTuneMix} min={0} max={1} step={0.01} onChange={(v) => onChange({ hardTuneMix: v })} />
+          </Card>
+
+          <Card title="14 · Mid-Side Processor" subtitle="Independent mid and side gain controls with side-width management for stereo sources." enabled={fx.midSideProcessorEnabled} onToggle={(v) => onChange({ midSideProcessorEnabled: v })}>
+            <Slider label="Mid level" value={fx.midSideMidGainDb} min={-24} max={12} step={0.1} unit=" dB" onChange={(v) => onChange({ midSideMidGainDb: v })} />
+            <Slider label="Side level" value={fx.midSideSideGainDb} min={-24} max={12} step={0.1} unit=" dB" onChange={(v) => onChange({ midSideSideGainDb: v })} />
+            <Slider label="Side width" value={fx.midSideWidth} min={0} max={2} step={0.01} onChange={(v) => onChange({ midSideWidth: v })} />
+          </Card>
+
+          <Card title="15 · Transient Shaper Pro" subtitle="Punch and tail shaping with an independent release contour and wet/dry control." enabled={fx.transientShaperProEnabled} onToggle={(v) => onChange({ transientShaperProEnabled: v })}>
+            <Slider label="Attack punch" value={fx.transientShaperProAttack} min={-1} max={1} step={0.01} onChange={(v) => onChange({ transientShaperProAttack: v })} />
+            <Slider label="Sustain / tail" value={fx.transientShaperProSustain} min={-1} max={1} step={0.01} onChange={(v) => onChange({ transientShaperProSustain: v })} />
+            <Slider label="Release" value={fx.transientShaperProReleaseMs} min={15} max={1000} step={5} unit=" ms" onChange={(v) => onChange({ transientShaperProReleaseMs: v })} />
+            <Slider label="Mix" value={fx.transientShaperProMix} min={0} max={1} step={0.01} onChange={(v) => onChange({ transientShaperProMix: v })} />
+          </Card>
+
+          <Card title="16 · Tape Hysteresis & Flutter" subtitle="Tape-style magnetic hysteresis saturation combined with wow and flutter modulation." enabled={fx.tapeFlutterEnabled} onToggle={(v) => onChange({ tapeFlutterEnabled: v })}>
+            <Slider label="Flutter amount" value={fx.tapeFlutterAmount} min={0} max={1} step={0.01} onChange={(v) => onChange({ tapeFlutterAmount: v })} />
+            <Slider label="Flutter rate" value={fx.tapeFlutterRateHz} min={1} max={18} step={0.1} unit=" Hz" onChange={(v) => onChange({ tapeFlutterRateHz: v })} />
+            <Slider label="Hysteresis drive" value={fx.tapeHysteresisDrive} min={0} max={0.8} step={0.01} onChange={(v) => onChange({ tapeHysteresisDrive: v })} />
+            <Slider label="Mix" value={fx.tapeFlutterMix} min={0} max={1} step={0.01} onChange={(v) => onChange({ tapeFlutterMix: v })} />
+          </Card>
+          </div>
         </div>
         <p className="text-[10px] text-[#768293] leading-relaxed">
           All Advanced FX toggles and values are processed together when you render. This creates a new processed audio source for the selected clip; Undo can restore the previous project state.
