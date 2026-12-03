@@ -1,6 +1,6 @@
 # Cadence Studio — Advanced FX Suite
 
-Cadence Studio's Advanced FX tab now exposes 48 track-level processors. The most recent 16 are grouped under **Mastering, Restoration & Spatial Suite** and render into a new processed audio source for the selected clip.
+Cadence Studio's Advanced FX tab exposes 48 track-level processors across the original creative suite, expanded DSP suite and the **Mastering, Restoration & Spatial Suite**. The track FX chain is available in realtime playback through an AudioWorklet, and the same settings remain available for offline selected-clip rendering.
 
 ## New restoration and mastering processors
 
@@ -11,7 +11,7 @@ Cadence Studio's Advanced FX tab now exposes 48 track-level processors. The most
 5. **Ensemble & Chorus Modulator** — separate multi-voice modulated delay settings.
 6. **Binaural / 360° Spatial Panner** — azimuth/elevation controls, interaural delay/level differences, distance gain and a far-ear head-shadow approximation. It outputs stereo binaural audio; it is not a full Ambisonics encoder/decoder or individualized HRTF renderer.
 7. **Transient Clipper / Peak Limiter** — soft-knee transient clipping with an explicit peak ceiling.
-8. **Dynamic Resonance Suppressor** — bounded dynamic attenuation across nine fixed resonance bands. Processing is performed during clip render, not during live monitoring.
+8. **Dynamic Resonance Suppressor** — bounded dynamic attenuation across nine fixed resonance bands. The realtime path uses a lightweight sample-domain envelope detector; the offline path uses a more detailed band analysis.
 9. **Spectral Gate** — four broad frequency regions with independent envelope gates and a shared threshold/reduction control.
 10. **Phase Rotator** — cascaded first-order all-pass stages around an adjustable pivot frequency.
 11. **Transient Clipper & Soft Saturation** — threshold-aware nonlinear saturation for transient density.
@@ -24,7 +24,7 @@ Cadence Studio's Advanced FX tab now exposes 48 track-level processors. The most
 ## Processing notes
 
 - New controls are stored in each track's AdvancedFxState; older projects receive defaults through normalizeProjectFx().
-- Processors run in the **offline selected-clip render** path. They are not live playback inserts yet.
+- Advanced FX are inserted per track in the live playback graph using an AudioWorklet. Parameter changes are posted to the running worklet without restarting playback. Offline selected-clip rendering is still available.
 - Stereo-only processors (sub-harmonic alignment, binaural panning and crossfeed) require a stereo buffer.
 - The click repair and resonance suppression algorithms are intentionally lightweight, CPU-friendly approximations. Always audition the processed clip and adjust sensitivity/reduction conservatively on complex material.
 - The eight-region manual pitch lane applies per-region cent offsets over the selected clip's timeline. It is not automatic note segmentation.
