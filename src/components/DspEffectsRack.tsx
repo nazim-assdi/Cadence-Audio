@@ -856,10 +856,14 @@ export function DspEffectsRack({
                   <button
                     type="button"
                     onClick={() =>
-                      onUpdateTrackFx(track.id, (p) => ({
-                        ...p,
-                        vocal: { ...p.vocal, dePlosiveEnabled: !p.vocal.dePlosiveEnabled },
-                      }))
+                      onUpdateTrackFx(track.id, (p) => {
+                        const enabled = !p.vocal.dePlosiveEnabled;
+                        return {
+                          ...p,
+                          vocal: { ...p.vocal, dePlosiveEnabled: enabled },
+                          advanced: { ...p.advanced, dePlosiveEnabled: enabled },
+                        };
+                      })
                     }
                     className={`px-2 py-0.5 text-xs rounded border ${
                       fx.vocal.dePlosiveEnabled
@@ -2050,6 +2054,13 @@ export function DspEffectsRack({
             value={fx.advanced}
             onChange={(patch) => onUpdateTrackFx(track.id, (prev) => ({
               ...prev,
+              vocal: patch.dePlosiveEnabled === undefined && patch.dePlosiveCutoffHz === undefined
+                ? prev.vocal
+                : {
+                    ...prev.vocal,
+                    ...(patch.dePlosiveEnabled === undefined ? {} : { dePlosiveEnabled: patch.dePlosiveEnabled }),
+                    ...(patch.dePlosiveCutoffHz === undefined ? {} : { dePlosiveCutoffHz: patch.dePlosiveCutoffHz }),
+                  },
               advanced: { ...prev.advanced, ...patch },
             }))}
             onRenderAdvanced={async () => {
