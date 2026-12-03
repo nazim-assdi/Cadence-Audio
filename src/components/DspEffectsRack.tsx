@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { EqBand, ModularNodeGraph, Spatial3DState, Track, TrackFxState } from '../types/daw';
+import type { AdvancedFxState, EqBand, ModularNodeGraph, Spatial3DState, Track, TrackFxState } from '../types/daw';
 import { evaluateEqCurve } from '../dsp/biquad';
 import { computeBinauralCues, computeSurroundSpeakerGains } from '../dsp/spatialHrtf';
 import {
@@ -23,6 +23,8 @@ interface DspEffectsRackProps {
   selectedTrackId: string;
   selectedClipId: string | null;
   bpm: number;
+  playheadSec: number;
+  isPlaying: boolean;
   gainReductionDb: Record<string, number>;
   nodeGraph: ModularNodeGraph;
   onSelectTrack: (trackId: string) => void;
@@ -86,6 +88,8 @@ export function DspEffectsRack({
   selectedTrackId,
   selectedClipId,
   bpm,
+  playheadSec,
+  isPlaying,
   gainReductionDb,
   nodeGraph,
   onSelectTrack,
@@ -2052,6 +2056,29 @@ export function DspEffectsRack({
         {activeTab === 'advanced' && (
           <AdvancedEffectsPanel
             value={fx.advanced}
+            automation={track.fxAutomation ?? {}}
+            playheadSec={playheadSec}
+            isPlaying={isPlaying}
+            realtimeReady={audioEngine.getAdvancedFxRealtimeReady()}
+            onAddAutomationPoint={(param, timeSec, value01) => {
+              const current = track.fxAutomation ?? {};
+              const existing = current[param] ?? [];
+              const next = [
+                ...existing.filter((point) => Math.abs(point.timeSec - timeSec) > 0.05),
+                { id: `afx-${Date.now()}`, timeSec, value: Math.max(0, Math.min(1, value01)) },
+              ].sort((a, b) => a.timeSec - b.timeSec);
+              onUpdateTrack(track.id, { fxAutomation: { ...current, [param]: next } });
+            }}
+            onDeleteAutomationPoint={(param, timeSec) => {
+              const current = track.fxAutomation ?? {};
+              const existing = current[param] ?? [];
+              onUpdateTrack(track.id, {
+                fxAutomation: {
+                  ...current,
+                  [param]: existing.filter((point) => Math.abs(point.timeSec - timeSec) > 0.05),
+                },
+              });
+            }}
             onChange={(patch) => onUpdateTrackFx(track.id, (prev) => ({
               ...prev,
               vocal: patch.dePlosiveEnabled === undefined && patch.dePlosiveCutoffHz === undefined
