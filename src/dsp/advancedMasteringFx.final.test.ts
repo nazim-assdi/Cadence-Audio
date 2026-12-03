@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   crossfeedStereoSamples,
   spectralRepairSamples,
+  subHarmonicAlignSamples,
   transientClipperSamples,
 } from './advancedMasteringFx';
 
