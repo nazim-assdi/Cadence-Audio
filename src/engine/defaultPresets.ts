@@ -183,6 +183,27 @@ export function createDefaultTrackFx(role: Track['role'] = 'audio'): TrackFxStat
   };
 }
 
+/** Fill newly introduced FX fields when opening projects saved by older Cadence versions. */
+export function normalizeProjectFx(project: DawProject): DawProject {
+  return {
+    ...project,
+    tracks: project.tracks.map((track) => {
+      const defaults = createDefaultTrackFx(track.role);
+      return {
+        ...track,
+        fx: {
+          ...defaults,
+          ...track.fx,
+          advanced: {
+            ...defaults.advanced,
+            ...(track.fx?.advanced ?? {}),
+          },
+        },
+      };
+    }),
+  };
+}
+
 export function createInitialProject(): DawProject {
   return {
     version: '1.0.0',
