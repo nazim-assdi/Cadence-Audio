@@ -1,4 +1,4 @@
-name: Build Cadence Studio Desktop Installers
+name: Build Cadence Audio Desktop Installers
 
 on:
   push:
@@ -6,6 +6,7 @@ on:
     paths:
       - "src/**"
       - "public/**"
+      - "build/**"
       - "electron/**"
       - "package.json"
       - "package-lock.json"
@@ -17,7 +18,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: cadence-desktop-build-${{ github.ref }}
+  group: cadence-audio-desktop-build-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -44,7 +45,7 @@ jobs:
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4
         with:
-          name: Cadence-Studio-Windows-x64
+          name: Cadence-Audio-Windows-x64
           path: release/*.exe
           if-no-files-found: error
           retention-days: 30
@@ -70,7 +71,7 @@ jobs:
       - name: Upload Linux installers
         uses: actions/upload-artifact@v4
         with:
-          name: Cadence-Studio-Linux-x64
+          name: Cadence-Audio-Linux-x64
           path: |
             release/*.AppImage
             release/*.deb

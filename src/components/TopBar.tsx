@@ -25,9 +25,16 @@ export function TopBar({ activeView, onSelectView, onOpenExport }: TopBarProps) 
           e.preventDefault();
           onSelectView('arrange');
         }}
-        className="font-display text-base font-bold tracking-tight text-[#F3F4F6] whitespace-nowrap shrink-0"
+        aria-label="Cadence Audio home"
+        className="inline-flex items-center gap-2.5 font-display text-base font-bold tracking-tight text-[#F3F4F6] whitespace-nowrap shrink-0"
       >
-        Cadence Studio
+        <img
+          src="./cadence-audio-icon.svg"
+          alt=""
+          aria-hidden="true"
+          className="h-7 w-7 rounded-md"
+        />
+        <span>Cadence Audio</span>
       </a>
 
       {/* Zone 2: Clean single-line workspace navigation */}

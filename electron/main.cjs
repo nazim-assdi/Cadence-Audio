@@ -1,7 +1,15 @@
 const { app, BrowserWindow, Menu, session, shell } = require('electron');
 const path = require('node:path');
 
+app.setName('Cadence Audio');
+
 let mainWindow;
+
+function getAppIconPath() {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'icon.png')
+    : path.join(__dirname, '..', 'build', 'icon.png');
+}
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -11,7 +19,8 @@ function createWindow() {
     minHeight: 680,
     show: false,
     backgroundColor: '#0E1014',
-    title: 'Cadence Studio',
+    title: 'Cadence Audio',
+    icon: getAppIconPath(),
     autoHideMenuBar: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -20,6 +29,12 @@ function createWindow() {
       sandbox: true,
       webSecurity: true,
     },
+  });
+
+  // Keep the native title bar on the exact product name; never append a page descriptor.
+  mainWindow.webContents.on('page-title-updated', (event) => {
+    event.preventDefault();
+    mainWindow.setTitle('Cadence Audio');
   });
 
   mainWindow.once('ready-to-show', () => mainWindow.show());
@@ -40,6 +55,10 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  if (process.platform === 'win32') {
+    app.setAppUserModelId('com.ntech.cadenceaudio');
+  }
+
   // Audio input is required for microphone recording and live input monitoring.
   session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
     callback(permission === 'media');
@@ -50,9 +69,9 @@ app.whenReady().then(() => {
 
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     {
-      label: 'Cadence Studio',
+      label: 'Cadence Audio',
       submenu: [
-        { label: 'About Cadence Studio', role: 'about' },
+        { label: 'About Cadence Audio', role: 'about' },
         { type: 'separator' },
         { label: 'Quit', accelerator: 'CmdOrCtrl+Q', role: 'quit' },
       ],
