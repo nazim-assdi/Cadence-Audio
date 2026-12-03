@@ -8,6 +8,22 @@ import {
   midSideProcessSamples,
   transientGateSamples,
 } from './advancedCreativeFx';
+import {
+  binauralPannerSamples,
+  crossfeedStereoSamples,
+  dynamicResonanceSuppressSamples,
+  dynamicTransientShaperSamples,
+  harmonicAirSamples,
+  multiModeFilterSweepSamples,
+  phaseRotateSamples,
+  softClipSaturationSamples,
+  spectralGateSamples,
+  spectralRepairSamples,
+  subHarmonicAlignSamples,
+  transientClipperSamples,
+  transientMatrixSamples,
+  vocalFormantShiftSamples,
+} from './advancedMasteringFx';
 
 function makeAbsCurve(size = 2048): Float32Array<ArrayBuffer> {
   const curve = new Float32Array(size);
@@ -923,6 +939,125 @@ export async function renderAdvancedFxBuffer(
   }
   if (fx.harmonizerEnabled) {
     applyHarmonizer(rendered, fx.harmonizerSemitones, fx.harmonizerMix);
+  }
+
+  if (fx.subHarmonicAlignEnabled && rendered.numberOfChannels > 1) {
+    const aligned = subHarmonicAlignSamples(
+      rendered.getChannelData(0), rendered.getChannelData(1), sampleRate,
+      fx.subHarmonicAlignFrequencyHz, fx.subHarmonicAlignMaxDelayMs, fx.subHarmonicAlignMix
+    );
+    rendered.getChannelData(0).set(aligned.left);
+    rendered.getChannelData(1).set(aligned.right);
+  }
+  if (fx.spectralDeClickEnabled) {
+    for (let ch = 0; ch < rendered.numberOfChannels; ch++) {
+      const data = rendered.getChannelData(ch);
+      const declicked = spectralRepairSamples(data, sampleRate, fx.spectralDeClickSensitivity,
+        Math.max(0.25, fx.spectralDeClickWindowMs * 0.35), fx.spectralDeClickMix);
+      const decrackled = spectralRepairSamples(declicked, sampleRate,
+        Math.min(14, fx.spectralDeClickSensitivity * 1.25), fx.spectralDeClickWindowMs, fx.spectralDeClickMix * 0.65);
+      data.set(decrackled);
+    }
+  }
+  if (fx.transientMatrixEnabled) {
+    for (let ch = 0; ch < rendered.numberOfChannels; ch++) {
+      const data = rendered.getChannelData(ch);
+      data.set(transientMatrixSamples(data, sampleRate,
+        fx.transientMatrixLowAttack, fx.transientMatrixLowSustain,
+        fx.transientMatrixMidAttack, fx.transientMatrixMidSustain,
+        fx.transientMatrixHighAttack, fx.transientMatrixHighSustain,
+        fx.transientMatrixLowCrossoverHz, fx.transientMatrixHighCrossoverHz));
+    }
+  }
+  if (fx.vocalFormantEnabled) {
+    for (let ch = 0; ch < rendered.numberOfChannels; ch++) {
+      const data = rendered.getChannelData(ch);
+      data.set(vocalFormantShiftSamples(data, sampleRate, fx.vocalFormantShift, fx.vocalFormantMix));
+    }
+  }
+  if (fx.ensembleChorusEnabled) {
+    applyEnsemble(rendered, fx.ensembleChorusVoices, fx.ensembleChorusRateHz,
+      fx.ensembleChorusDepthMs, fx.ensembleChorusMix);
+  }
+  if (fx.binauralPannerEnabled && rendered.numberOfChannels > 1) {
+    const spatial = binauralPannerSamples(
+      rendered.getChannelData(0), rendered.getChannelData(1), sampleRate,
+      fx.binauralAzimuthDeg, fx.binauralElevationDeg, fx.binauralDistanceM,
+      fx.binauralWidth, fx.binauralMix
+    );
+    rendered.getChannelData(0).set(spatial.left);
+    rendered.getChannelData(1).set(spatial.right);
+  }
+  if (fx.transientClipperEnabled) {
+    for (let ch = 0; ch < rendered.numberOfChannels; ch++) {
+      const data = rendered.getChannelData(ch);
+      data.set(transientClipperSamples(data, fx.transientClipperThresholdDb,
+        fx.transientClipperCeilingDb, fx.transientClipperMix));
+    }
+  }
+  if (fx.resonanceSuppressorEnabled) {
+    for (let ch = 0; ch < rendered.numberOfChannels; ch++) {
+      const data = rendered.getChannelData(ch);
+      data.set(dynamicResonanceSuppressSamples(data, sampleRate, fx.resonanceSuppressorSensitivity,
+        fx.resonanceSuppressorRangeDb, fx.resonanceSuppressorReleaseMs));
+    }
+  }
+  if (fx.spectralGateEnabled) {
+    for (let ch = 0; ch < rendered.numberOfChannels; ch++) {
+      const data = rendered.getChannelData(ch);
+      data.set(spectralGateSamples(data, sampleRate, fx.spectralGateThresholdDb,
+        fx.spectralGateReductionDb, fx.spectralGateAttackMs, fx.spectralGateReleaseMs));
+    }
+  }
+  if (fx.phaseRotatorEnabled) {
+    for (let ch = 0; ch < rendered.numberOfChannels; ch++) {
+      const data = rendered.getChannelData(ch);
+      data.set(phaseRotateSamples(data, sampleRate, fx.phaseRotatorFrequencyHz,
+        fx.phaseRotatorStages, fx.phaseRotatorMix));
+    }
+  }
+  if (fx.softClipSaturationEnabled) {
+    for (let ch = 0; ch < rendered.numberOfChannels; ch++) {
+      const data = rendered.getChannelData(ch);
+      data.set(softClipSaturationSamples(data, fx.softClipThresholdDb, fx.softClipDrive, fx.softClipMix));
+    }
+  }
+  if (fx.melodyCorrectionEnabled) {
+    for (let ch = 0; ch < rendered.numberOfChannels; ch++) {
+      const data = rendered.getChannelData(ch);
+      data.set(hardTuneSamples(data, sampleRate, fx.melodyCorrectionKey,
+        fx.melodyCorrectionScale, fx.melodyCorrectionSpeedMs,
+        fx.melodyCorrectionMix, fx.melodyPitchOffsetsCents));
+    }
+  }
+  if (fx.multiModeFilterSweepEnabled) {
+    for (let ch = 0; ch < rendered.numberOfChannels; ch++) {
+      const data = rendered.getChannelData(ch);
+      data.set(multiModeFilterSweepSamples(data, sampleRate, fx.multiModeFilterType,
+        fx.multiModeFilterStartHz, fx.multiModeFilterEndHz, fx.multiModeFilterRateHz,
+        fx.multiModeFilterResonance, fx.multiModeFilterMix));
+    }
+  }
+  if (fx.harmonicEnhancerEnabled) {
+    for (let ch = 0; ch < rendered.numberOfChannels; ch++) {
+      const data = rendered.getChannelData(ch);
+      data.set(harmonicAirSamples(data, sampleRate, fx.harmonicEnhancerDrive,
+        fx.harmonicEnhancerAirDb, fx.harmonicEnhancerCrossoverHz, fx.harmonicEnhancerMix));
+    }
+  }
+  if (fx.crossfeedEnabled && rendered.numberOfChannels > 1) {
+    const crossed = crossfeedStereoSamples(rendered.getChannelData(0), rendered.getChannelData(1),
+      sampleRate, fx.crossfeedAmount, fx.crossfeedCutoffHz, fx.crossfeedDelayMs);
+    rendered.getChannelData(0).set(crossed.left);
+    rendered.getChannelData(1).set(crossed.right);
+  }
+  if (fx.dynamicTransientShaperEnabled) {
+    for (let ch = 0; ch < rendered.numberOfChannels; ch++) {
+      const data = rendered.getChannelData(ch);
+      data.set(dynamicTransientShaperSamples(data, sampleRate,
+        fx.dynamicTransientShaperSensitivity, fx.dynamicTransientShaperAttack,
+        fx.dynamicTransientShaperSustain, fx.dynamicTransientShaperMix));
+    }
   }
   return rendered;
 }
