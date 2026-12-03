@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
 import { reduceSpectralNoise } from './spectralNoiseReduction';
 
 function rms(values: Float32Array, start: number, end: number): number {
@@ -37,8 +38,8 @@ describe('spectral noise reduction', () => {
       residual[i - noiseStart] = output[i] - Math.sin((2 * Math.PI * 440 * i) / sampleRate) * 0.35;
     }
 
-    expect(rms(residual, 0, residual.length)).toBeLessThan(0.12);
-    expect(rms(output, sampleRate * 0.4, sampleRate * 0.7)).toBeGreaterThan(0.12);
+    assert.ok(rms(residual, 0, residual.length) < 0.12, 'residual noise should be reduced');
+    assert.ok(rms(output, sampleRate * 0.4, sampleRate * 0.7) > 0.12, 'the 440Hz tone should remain audible');
   });
 
   it('returns a copy unchanged when reduction amount is zero', () => {
@@ -48,7 +49,7 @@ describe('spectral noise reduction', () => {
       noiseDurationSec: 0.2,
       amount: 0,
     });
-    expect(Array.from(output)).toEqual(Array.from(input));
-    expect(output).not.toBe(input);
+    assert.deepEqual(Array.from(output), Array.from(input));
+    assert.notEqual(output, input);
   });
 });
