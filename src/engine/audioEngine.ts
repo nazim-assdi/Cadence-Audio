@@ -33,7 +33,52 @@ interface TrackAudioNodes {
   phaseDelay: DelayNode;
   eqFilters: BiquadFilterNode[];
   compressor: DynamicsCompressorNode;
+  compressorMakeup: GainNode;
+  deEsserDry: GainNode;
+  deEsserLowPass: BiquadFilterNode;
+  deEsserHighPass: BiquadFilterNode;
+  deEsserCompressor: DynamicsCompressorNode;
+  deEsserSum: GainNode;
+  multibandDry: GainNode;
+  multibandSum: GainNode;
+  multibandLowPass: BiquadFilterNode;
+  multibandMidHighPass: BiquadFilterNode;
+  multibandMidLowPass: BiquadFilterNode;
+  multibandHighPass: BiquadFilterNode;
+  multibandLowCompressor: DynamicsCompressorNode;
+  multibandMidCompressor: DynamicsCompressorNode;
+  multibandHighCompressor: DynamicsCompressorNode;
+  multibandLowGain: GainNode;
+  multibandMidGain: GainNode;
+  multibandHighGain: GainNode;
   saturator: WaveShaperNode;
+  trackLimiter: DynamicsCompressorNode;
+  exciterDry: GainNode;
+  exciterHighPass: BiquadFilterNode;
+  exciterShaper: WaveShaperNode;
+  exciterWet: GainNode;
+  exciterSum: GainNode;
+  modulationDry: GainNode;
+  modulationDelay: DelayNode;
+  modulationDelayWet: GainNode;
+  modulationPhaserWet: GainNode;
+  modulationDepth: GainNode;
+  modulationOscillator: OscillatorNode;
+  phaserFilters: BiquadFilterNode[];
+  modulationSum: GainNode;
+  stereoSplitter: ChannelSplitterNode;
+  stereoMerger: ChannelMergerNode;
+  stereoGainLL: GainNode;
+  stereoGainLR: GainNode;
+  stereoGainRL: GainNode;
+  stereoGainRR: GainNode;
+  reverbPreDelay: DelayNode;
+  reverbConvolver: ConvolverNode;
+  reverbReturn: GainNode;
+  reverbDecaySec: number;
+  delayEffect: DelayNode;
+  delayFeedbackGain: GainNode;
+  delayReturn: GainNode;
   fader: GainNode;
   panner: StereoPannerNode;
   spatialPanner: PannerNode;
@@ -257,7 +302,92 @@ export class StudioAudioEngine {
     const phaseDelay = ctx.createDelay(0.1);
     const eqFilters = track.fx.eqBands.map(() => ctx.createBiquadFilter());
     const compressor = ctx.createDynamicsCompressor();
+    const compressorMakeup = ctx.createGain();
+
+    const deEsserDry = ctx.createGain();
+    const deEsserLowPass = ctx.createBiquadFilter();
+    deEsserLowPass.type = 'lowpass';
+    deEsserLowPass.Q.value = Math.SQRT1_2;
+    const deEsserHighPass = ctx.createBiquadFilter();
+    deEsserHighPass.type = 'highpass';
+    deEsserHighPass.Q.value = Math.SQRT1_2;
+    const deEsserCompressor = ctx.createDynamicsCompressor();
+    deEsserCompressor.ratio.value = 5;
+    deEsserCompressor.attack.value = 0.002;
+    deEsserCompressor.release.value = 0.065;
+    const deEsserSum = ctx.createGain();
+
+    const multibandDry = ctx.createGain();
+    const multibandSum = ctx.createGain();
+    const multibandLowPass = ctx.createBiquadFilter();
+    multibandLowPass.type = 'lowpass';
+    multibandLowPass.Q.value = Math.SQRT1_2;
+    const multibandMidHighPass = ctx.createBiquadFilter();
+    multibandMidHighPass.type = 'highpass';
+    multibandMidHighPass.Q.value = Math.SQRT1_2;
+    const multibandMidLowPass = ctx.createBiquadFilter();
+    multibandMidLowPass.type = 'lowpass';
+    multibandMidLowPass.Q.value = Math.SQRT1_2;
+    const multibandHighPass = ctx.createBiquadFilter();
+    multibandHighPass.type = 'highpass';
+    multibandHighPass.Q.value = Math.SQRT1_2;
+    const multibandLowCompressor = ctx.createDynamicsCompressor();
+    const multibandMidCompressor = ctx.createDynamicsCompressor();
+    const multibandHighCompressor = ctx.createDynamicsCompressor();
+    const multibandLowGain = ctx.createGain();
+    const multibandMidGain = ctx.createGain();
+    const multibandHighGain = ctx.createGain();
+
     const saturator = ctx.createWaveShaper();
+    const trackLimiter = ctx.createDynamicsCompressor();
+    trackLimiter.knee.value = 0;
+    trackLimiter.ratio.value = 20;
+    trackLimiter.attack.value = 0.001;
+    trackLimiter.release.value = 0.06;
+
+    const exciterDry = ctx.createGain();
+    const exciterHighPass = ctx.createBiquadFilter();
+    exciterHighPass.type = 'highpass';
+    exciterHighPass.Q.value = 0.707;
+    const exciterShaper = ctx.createWaveShaper();
+    exciterShaper.oversample = '4x';
+    const exciterWet = ctx.createGain();
+    const exciterSum = ctx.createGain();
+
+    const modulationDry = ctx.createGain();
+    const modulationDelay = ctx.createDelay(0.1);
+    const modulationDelayWet = ctx.createGain();
+    const modulationPhaserWet = ctx.createGain();
+    const modulationDepth = ctx.createGain();
+    const modulationOscillator = ctx.createOscillator();
+    modulationOscillator.frequency.value = 0.8;
+    modulationOscillator.connect(modulationDepth);
+    modulationDepth.connect(modulationDelay.delayTime);
+    const phaserFilters = Array.from({ length: 4 }, (_, index) => {
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'allpass';
+      filter.frequency.value = [350, 700, 1400, 2800][index];
+      filter.Q.value = 0.7;
+      modulationDepth.connect(filter.frequency);
+      return filter;
+    });
+    modulationOscillator.start();
+    const modulationSum = ctx.createGain();
+
+    const stereoSplitter = ctx.createChannelSplitter(2);
+    const stereoMerger = ctx.createChannelMerger(2);
+    const stereoGainLL = ctx.createGain();
+    const stereoGainLR = ctx.createGain();
+    const stereoGainRL = ctx.createGain();
+    const stereoGainRR = ctx.createGain();
+
+    const reverbPreDelay = ctx.createDelay(0.25);
+    const reverbConvolver = ctx.createConvolver();
+    reverbConvolver.buffer = createImpulseResponse(ctx, track.fx.spatial.reverbDecaySec);
+    const reverbReturn = ctx.createGain();
+    const delayEffect = ctx.createDelay(2.0);
+    const delayFeedbackGain = ctx.createGain();
+    const delayReturn = ctx.createGain();
     const fader = ctx.createGain();
     const panner = ctx.createStereoPanner();
     const spatialPanner = ctx.createPanner();
@@ -279,19 +409,85 @@ export class StudioAudioEngine {
       prev.connect(f);
       prev = f;
     }
-    prev.connect(compressor);
-    compressor.connect(saturator);
-    saturator.connect(fader);
+
+    // Split-band de-esser: low band stays intact while only the sibilance band is compressed.
+    prev.connect(deEsserDry);
+    prev.connect(deEsserLowPass);
+    prev.connect(deEsserHighPass);
+    deEsserLowPass.connect(deEsserSum);
+    deEsserHighPass.connect(deEsserCompressor);
+    deEsserCompressor.connect(deEsserSum);
+    deEsserDry.connect(deEsserSum);
+    deEsserSum.connect(compressor);
+    compressor.connect(compressorMakeup);
+
+    // Three independent crossover bands; the dry path remains active while bypassed.
+    compressorMakeup.connect(multibandDry);
+    compressorMakeup.connect(multibandLowPass);
+    compressorMakeup.connect(multibandMidHighPass);
+    compressorMakeup.connect(multibandHighPass);
+    multibandLowPass.connect(multibandLowCompressor);
+    multibandLowCompressor.connect(multibandLowGain);
+    multibandLowGain.connect(multibandSum);
+    multibandMidHighPass.connect(multibandMidLowPass);
+    multibandMidLowPass.connect(multibandMidCompressor);
+    multibandMidCompressor.connect(multibandMidGain);
+    multibandMidGain.connect(multibandSum);
+    multibandHighPass.connect(multibandHighCompressor);
+    multibandHighCompressor.connect(multibandHighGain);
+    multibandHighGain.connect(multibandSum);
+    multibandDry.connect(multibandSum);
+    multibandSum.connect(saturator);
+
+    saturator.connect(trackLimiter);
+    trackLimiter.connect(exciterDry);
+    trackLimiter.connect(exciterHighPass);
+    exciterHighPass.connect(exciterShaper);
+    exciterShaper.connect(exciterWet);
+    exciterDry.connect(exciterSum);
+    exciterWet.connect(exciterSum);
+
+    exciterSum.connect(modulationDry);
+    exciterSum.connect(modulationDelay);
+    modulationDelay.connect(modulationDelayWet);
+    modulationDelayWet.connect(modulationSum);
+    let phaserPrev: AudioNode = exciterSum;
+    for (const filter of phaserFilters) {
+      phaserPrev.connect(filter);
+      phaserPrev = filter;
+    }
+    phaserPrev.connect(modulationPhaserWet);
+    modulationPhaserWet.connect(modulationSum);
+    modulationDry.connect(modulationSum);
+
+    modulationSum.connect(stereoSplitter);
+    stereoSplitter.connect(stereoGainLL, 0);
+    stereoSplitter.connect(stereoGainLR, 1);
+    stereoSplitter.connect(stereoGainRL, 0);
+    stereoSplitter.connect(stereoGainRR, 1);
+    stereoGainLL.connect(stereoMerger, 0, 0);
+    stereoGainLR.connect(stereoMerger, 0, 0);
+    stereoGainRL.connect(stereoMerger, 0, 1);
+    stereoGainRR.connect(stereoMerger, 0, 1);
+    stereoMerger.connect(fader);
     fader.connect(panner);
     panner.connect(spatialPanner);
     spatialPanner.connect(analyser);
     analyser.connect(this.masterGain!);
 
-    // Send routing (supports pre or post fader dynamically on sync)
+    // Independent per-track time-based sends keep each channel's room and tempo settings.
     fader.connect(reverbSend);
+    reverbSend.connect(reverbPreDelay);
+    reverbPreDelay.connect(reverbConvolver);
+    reverbConvolver.connect(reverbReturn);
+    reverbReturn.connect(this.masterGain!);
+
     fader.connect(delaySend);
-    reverbSend.connect(this.reverbBus!);
-    delaySend.connect(this.delayBus!);
+    delaySend.connect(delayEffect);
+    delayEffect.connect(delayFeedbackGain);
+    delayFeedbackGain.connect(delayEffect);
+    delayEffect.connect(delayReturn);
+    delayReturn.connect(this.masterGain!);
 
     const nodes: TrackAudioNodes = {
       inputGain,
@@ -299,7 +495,52 @@ export class StudioAudioEngine {
       phaseDelay,
       eqFilters,
       compressor,
+      compressorMakeup,
+      deEsserDry,
+      deEsserLowPass,
+      deEsserHighPass,
+      deEsserCompressor,
+      deEsserSum,
+      multibandDry,
+      multibandSum,
+      multibandLowPass,
+      multibandMidHighPass,
+      multibandMidLowPass,
+      multibandHighPass,
+      multibandLowCompressor,
+      multibandMidCompressor,
+      multibandHighCompressor,
+      multibandLowGain,
+      multibandMidGain,
+      multibandHighGain,
       saturator,
+      trackLimiter,
+      exciterDry,
+      exciterHighPass,
+      exciterShaper,
+      exciterWet,
+      exciterSum,
+      modulationDry,
+      modulationDelay,
+      modulationDelayWet,
+      modulationPhaserWet,
+      modulationDepth,
+      modulationOscillator,
+      phaserFilters,
+      modulationSum,
+      stereoSplitter,
+      stereoMerger,
+      stereoGainLL,
+      stereoGainLR,
+      stereoGainRL,
+      stereoGainRR,
+      reverbPreDelay,
+      reverbConvolver,
+      reverbReturn,
+      reverbDecaySec: track.fx.spatial.reverbDecaySec,
+      delayEffect,
+      delayFeedbackGain,
+      delayReturn,
       fader,
       panner,
       spatialPanner,
@@ -376,13 +617,50 @@ export class StudioAudioEngine {
         );
       });
 
+      const vocal = track.fx.vocal;
+      nodes.deEsserDry.gain.setTargetAtTime(vocal.deEsserEnabled ? 0 : 1, now, 0.015);
+      nodes.deEsserLowPass.frequency.setTargetAtTime(vocal.deEsserFreqHz, now, 0.015);
+      nodes.deEsserHighPass.frequency.setTargetAtTime(vocal.deEsserFreqHz, now, 0.015);
+      nodes.deEsserCompressor.threshold.setTargetAtTime(vocal.deEsserThresholdDb, now, 0.015);
+      nodes.deEsserCompressor.ratio.setTargetAtTime(vocal.deEsserEnabled ? 5.5 : 1, now, 0.015);
+
       const comp = track.fx.compressor;
       nodes.compressor.threshold.setTargetAtTime(comp.enabled ? comp.thresholdDb : 0, now, 0.015);
       nodes.compressor.ratio.setTargetAtTime(comp.enabled ? comp.ratio : 1, now, 0.015);
       nodes.compressor.attack.setTargetAtTime(comp.attackMs / 1000, now, 0.015);
       nodes.compressor.release.setTargetAtTime(comp.releaseMs / 1000, now, 0.015);
       nodes.compressor.knee.setTargetAtTime(comp.kneeDb, now, 0.015);
+      nodes.compressorMakeup.gain.setTargetAtTime(dbToLinear(comp.enabled ? comp.makeupDb : 0), now, 0.015);
 
+      const multi = track.fx.multiband;
+      const multiEnabled = Boolean(multi.enabled);
+      nodes.multibandDry.gain.setTargetAtTime(multiEnabled ? 0 : 1, now, 0.015);
+      nodes.multibandLowPass.frequency.setTargetAtTime(multi.lowCrossoverHz, now, 0.015);
+      nodes.multibandMidHighPass.frequency.setTargetAtTime(multi.lowCrossoverHz, now, 0.015);
+      nodes.multibandMidLowPass.frequency.setTargetAtTime(multi.highCrossoverHz, now, 0.015);
+      nodes.multibandHighPass.frequency.setTargetAtTime(multi.highCrossoverHz, now, 0.015);
+      for (const [bandComp, threshold] of [
+        [nodes.multibandLowCompressor, multi.lowThresholdDb],
+        [nodes.multibandMidCompressor, multi.midThresholdDb],
+        [nodes.multibandHighCompressor, multi.highThresholdDb],
+      ] as const) {
+        bandComp.threshold.setTargetAtTime(multiEnabled ? threshold : 0, now, 0.015);
+        bandComp.ratio.setTargetAtTime(multiEnabled ? 2.6 : 1, now, 0.015);
+        bandComp.knee.setTargetAtTime(4, now, 0.015);
+        bandComp.attack.setTargetAtTime(0.012, now, 0.015);
+        bandComp.release.setTargetAtTime(0.12, now, 0.015);
+      }
+      nodes.multibandLowGain.gain.setTargetAtTime(multiEnabled ? dbToLinear(multi.lowGainDb) : 0, now, 0.015);
+      nodes.multibandMidGain.gain.setTargetAtTime(multiEnabled ? dbToLinear(multi.midGainDb) : 0, now, 0.015);
+      nodes.multibandHighGain.gain.setTargetAtTime(multiEnabled ? dbToLinear(multi.highGainDb) : 0, now, 0.015);
+
+      const limiter = track.fx.gateLimiter;
+      nodes.trackLimiter.threshold.setTargetAtTime(limiter.limiterEnabled ? limiter.limiterCeilingDb : 0, now, 0.015);
+      nodes.trackLimiter.ratio.setTargetAtTime(limiter.limiterEnabled ? 20 : 1, now, 0.015);
+      nodes.trackLimiter.attack.setTargetAtTime(0.001, now, 0.015);
+      nodes.trackLimiter.release.setTargetAtTime(Math.max(0.02, limiter.gateReleaseMs / 1000), now, 0.015);
+
+      const analog = track.fx.analog;
       if (track.fx.analog.saturationEnabled) {
         nodes.saturator.oversample = (track.fx.analog.oversampleFactor ?? 4) >= 4 ? '4x' : 'none';
         nodes.saturator.curve = makeWdfSaturationCurve(
@@ -394,6 +672,78 @@ export class StudioAudioEngine {
         nodes.saturator.oversample = 'none';
         nodes.saturator.curve = null;
       }
+
+      nodes.exciterDry.gain.setTargetAtTime(analog.exciterEnabled ? 1 : 1, now, 0.015);
+      nodes.exciterHighPass.frequency.setTargetAtTime(analog.exciterFreqHz, now, 0.015);
+      nodes.exciterShaper.curve = analog.exciterEnabled
+        ? makeWdfSaturationCurve(Math.max(0.08, analog.exciterDrive * 1.8), analog.bias ?? 0.08, analog.circuitModel ?? 'tape-hysteresis')
+        : null;
+      nodes.exciterWet.gain.setTargetAtTime(analog.exciterEnabled ? analog.exciterDrive * 0.38 : 0, now, 0.015);
+
+      const spatialFx = track.fx.spatial;
+      const modulationEnabled = Boolean(spatialFx.modulationEnabled);
+      const isFlanger = spatialFx.modulationType === 'flanger';
+      const isPhaser = spatialFx.modulationType === 'phaser';
+      nodes.modulationOscillator.frequency.setTargetAtTime(
+        Math.max(0.05, spatialFx.modulationRateHz),
+        now,
+        0.02
+      );
+      nodes.modulationDepth.gain.setTargetAtTime(
+        modulationEnabled ? (isFlanger ? 0.0022 : isPhaser ? 420 : 0.008) * spatialFx.modulationDepth : 0,
+        now,
+        0.02
+      );
+      nodes.modulationDelay.delayTime.setTargetAtTime(isFlanger ? 0.004 : 0.018, now, 0.02);
+      nodes.modulationDry.gain.setTargetAtTime(modulationEnabled ? 0.72 : 1, now, 0.02);
+      nodes.modulationDelayWet.gain.setTargetAtTime(
+        modulationEnabled && !isPhaser ? 0.34 : 0,
+        now,
+        0.02
+      );
+      nodes.modulationPhaserWet.gain.setTargetAtTime(
+        modulationEnabled && isPhaser ? 0.34 : 0,
+        now,
+        0.02
+      );
+      nodes.stereoSplitter.channelCount = 2;
+      const width = analog.imagerEnabled ? Math.max(0, Math.min(2, analog.stereoWidth)) : 1;
+      const midGain = dbToLinear(analog.midSideBalanceDb ?? 0);
+      nodes.stereoGainLL.gain.setTargetAtTime(0.5 * (midGain + width), now, 0.02);
+      nodes.stereoGainLR.gain.setTargetAtTime(0.5 * (midGain - width), now, 0.02);
+      nodes.stereoGainRL.gain.setTargetAtTime(0.5 * (midGain - width), now, 0.02);
+      nodes.stereoGainRR.gain.setTargetAtTime(0.5 * (midGain + width), now, 0.02);
+
+      if (nodes.reverbDecaySec !== spatialFx.reverbDecaySec) {
+        nodes.reverbConvolver.buffer = createImpulseResponse(this.ctx, spatialFx.reverbDecaySec);
+        nodes.reverbDecaySec = spatialFx.reverbDecaySec;
+      }
+      nodes.reverbPreDelay.delayTime.setTargetAtTime(
+        Math.max(0, Math.min(0.24, spatialFx.reverbPreDelayMs / 1000)),
+        now,
+        0.02
+      );
+      nodes.reverbSend.gain.setTargetAtTime(
+        isAudible ? Math.max(0, Math.min(1, track.sendReverb + (spatialFx.reverbEnabled ? spatialFx.reverbMix : 0))) : 0,
+        now,
+        0.015
+      );
+      const delayBeats = ({ '1/4': 1, '1/8': 0.5, '1/8D': 0.75, '1/16': 0.25 } as const)[spatialFx.delaySyncDivision] ?? 0.5;
+      nodes.delayEffect.delayTime.setTargetAtTime(
+        Math.max(0.001, Math.min(1.95, (60 / project.bpm) * delayBeats)),
+        now,
+        0.02
+      );
+      nodes.delayFeedbackGain.gain.setTargetAtTime(
+        Math.max(0, Math.min(0.85, spatialFx.delayFeedback)),
+        now,
+        0.02
+      );
+      nodes.delaySend.gain.setTargetAtTime(
+        isAudible ? Math.max(0, Math.min(1, track.sendDelay + (spatialFx.delayEnabled ? spatialFx.delayMix : 0))) : 0,
+        now,
+        0.015
+      );
 
       nodes.fader.gain.setTargetAtTime(
         isAudible ? dbToLinear(track.volumeDb + vcaGainDb) : 0,
