@@ -49,7 +49,28 @@ export function StudioMenuBar({
       }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpenMenu(null);
+      if (event.key === 'Escape') {
+        setOpenMenu(null);
+        return;
+      }
+
+      const target = event.target as HTMLElement | null;
+      const isEditingText = Boolean(
+        target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable)
+      );
+      if (isEditingText || !(event.ctrlKey || event.metaKey)) return;
+
+      if (event.key.toLowerCase() === 'o') {
+        event.preventDefault();
+        projectInputRef.current?.click();
+      } else if (event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        onSaveProject();
+      }
     };
     window.addEventListener('pointerdown', handlePointerDown);
     window.addEventListener('keydown', handleKeyDown);
