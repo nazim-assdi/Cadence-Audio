@@ -137,7 +137,7 @@ export function RecordStudioPanel({
         const ctx = canvas.getContext('2d');
         if (ctx) {
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          ctx.fillStyle = '#090B0F';
+          ctx.fillStyle = '#E8E3D9';
           ctx.fillRect(0, 0, w, h);
 
           // Center & +/- 6dB reference lines
