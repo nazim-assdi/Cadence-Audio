@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Sparkles, Mic2, Layers, CheckCircle2, Music } from 'lucide-react';
+import { Sparkles, Mic2, Layers, CheckCircle2, Music, WandSparkles } from 'lucide-react';
 import type { Track } from '../types/daw';
 import type {
   DrumStepPattern,
@@ -8,6 +8,7 @@ import type {
 } from '../dsp/audioUtilities';
 import { StemSeparationPanel } from './StemSeparationPanel';
 import { DrumAndSynthPanel } from './DrumAndSynthPanel';
+import { HarmonyArchitect } from './HarmonyArchitect';
 
 interface GenerativeStudioProps {
   bpm: number;
@@ -60,7 +61,7 @@ export function GenerativeStudio({
   onRenderDrumPattern,
   onRenderSynthSequence,
 }: GenerativeStudioProps) {
-  const [subTab, setSubTab] = useState<'sfx' | 'vocal' | 'stems' | 'sequencer'>('sfx');
+  const [subTab, setSubTab] = useState<'sfx' | 'vocal' | 'stems' | 'sequencer' | 'harmony'>('sfx');
 
   // Text-to-SFX / Loop state
   const [prompt, setPrompt] = useState('Cinematic sub impact and metallic riser');
@@ -137,6 +138,15 @@ export function GenerativeStudio({
           >
             <Music className="w-3.5 h-3.5" />
             <span>Drum Machine & Synth</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('harmony')}
+            aria-pressed={subTab === 'harmony'}
+            className={`studio-tab ${subTab === 'harmony' ? 'is-selected' : ''}`}
+          >
+            <WandSparkles className="w-3.5 h-3.5" />
+            <span>Harmony Architect</span>
           </button>
         </div>
       </div>
@@ -323,6 +333,14 @@ export function GenerativeStudio({
           bpm={bpm}
           tracks={tracks}
           onRenderDrumPattern={onRenderDrumPattern}
+          onRenderSynthSequence={onRenderSynthSequence}
+        />
+      )}
+
+      {subTab === 'harmony' && (
+        <HarmonyArchitect
+          bpm={bpm}
+          tracks={tracks}
           onRenderSynthSequence={onRenderSynthSequence}
         />
       )}
