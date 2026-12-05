@@ -59,7 +59,7 @@ const VOICE_TONE_EFFECTS: VoiceToneEffectSpec[] = [
     enabledKey: 'resonatorEnabled',
     controls: [
       { key: 'resonatorMix', label: 'Resonance mix', min: 0, max: 0.8, step: 0.01 },
-      { key: 'resonatorFrequencyHz', label: 'Resonance', min: 80, max: 420, step: 1, unit: ' Hz' },
+      { key: 'resonatorFrequencyHz', label: 'Resonance', min: 80, max: 1800, step: 1, unit: ' Hz' },
     ],
   },
   {
@@ -148,7 +148,7 @@ const VOICE_TONE_EFFECTS: VoiceToneEffectSpec[] = [
     subtitle: 'Reduces boxy low-mids so added body does not become muddy.',
     enabledKey: 'deBiggerEnabled',
     controls: [
-      { key: 'deBiggerFrequencyHz', label: 'Cut frequency', min: 150, max: 1100, step: 5, unit: ' Hz' },
+      { key: 'deBiggerFrequencyHz', label: 'Cut frequency', min: 50, max: 1100, step: 5, unit: ' Hz' },
       { key: 'deBiggerCutDb', label: 'Cut amount', min: 0, max: 12, step: 0.25, unit: ' dB' },
     ],
   },
@@ -179,7 +179,7 @@ const VOICE_TONE_EFFECTS: VoiceToneEffectSpec[] = [
     enabledKey: 'subHarmonicAlignEnabled',
     controls: [
       { key: 'subHarmonicAlignFrequencyHz', label: 'Alignment frequency', min: 35, max: 150, step: 1, unit: ' Hz' },
-      { key: 'subHarmonicAlignMix', label: 'Alignment amount', min: 0, max: 0.8, step: 0.01 },
+      { key: 'subHarmonicAlignMix', label: 'Alignment amount', min: 0, max: 1, step: 0.01 },
     ],
   },
   {
@@ -218,7 +218,7 @@ const VOICE_TONE_EFFECTS: VoiceToneEffectSpec[] = [
     enabledKey: 'hardTuneEnabled',
     controls: [
       { key: 'hardTuneSpeedMs', label: 'Correction speed', min: 1, max: 120, step: 1, unit: ' ms' },
-      { key: 'hardTuneMix', label: 'Correction blend', min: 0, max: 0.7, step: 0.01 },
+      { key: 'hardTuneMix', label: 'Correction blend', min: 0, max: 1, step: 0.01 },
     ],
   },
   {
@@ -228,7 +228,7 @@ const VOICE_TONE_EFFECTS: VoiceToneEffectSpec[] = [
     enabledKey: 'melodyCorrectionEnabled',
     controls: [
       { key: 'melodyCorrectionSpeedMs', label: 'Correction speed', min: 1, max: 120, step: 1, unit: ' ms' },
-      { key: 'melodyCorrectionMix', label: 'Correction blend', min: 0, max: 0.7, step: 0.01 },
+      { key: 'melodyCorrectionMix', label: 'Correction blend', min: 0, max: 1, step: 0.01 },
     ],
   },
 ];
