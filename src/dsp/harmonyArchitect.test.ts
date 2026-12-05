@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateHarmonySequence } from './harmonyArchitect';
+import { synthesizePolySynthBuffer } from './audioUtilities';
 
 test('C major uplifting progression creates a familiar four-chord movement', () => {
   const result = generateHarmonySequence({
@@ -76,4 +77,28 @@ test('progression output is deterministic for identical settings', () => {
     texture: 'arpeggio' as const,
   };
   assert.deepEqual(generateHarmonySequence(options), generateHarmonySequence(options));
+});
+
+
+test('poly synth renderer allocates audio for all generated bars', () => {
+  const sequence = generateHarmonySequence({
+    key: 'C',
+    scale: 'major',
+    mood: 'uplifting',
+    bars: 4,
+    texture: 'full',
+  });
+  const sampleRate = 8000;
+  const rendered = synthesizePolySynthBuffer(
+    sequence.notes,
+    'triangle',
+    120,
+    sampleRate,
+    3200,
+    0.18
+  );
+
+  assert.equal(rendered.left.length, sampleRate * 8);
+  assert.equal(rendered.right.length, rendered.left.length);
+  assert.ok(rendered.left.some((sample) => Math.abs(sample) > 0.001));
 });
