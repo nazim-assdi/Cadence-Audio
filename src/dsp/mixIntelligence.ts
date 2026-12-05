@@ -98,7 +98,6 @@ export function analyzeAudioDna(buffer: AudioSignalBuffer): AudioDnaReport {
   for (let index = 0; index < buffer.length; index += stride) {
     const l = Number.isFinite(left[index]) ? left[index] : 0;
     const r = Number.isFinite(right[index]) ? right[index] : 0;
-    const mono = (l + r) * 0.5;
     const mid = (l + r) * 0.5;
     const side = (l - r) * 0.5;
     const absPeak = Math.max(Math.abs(l), Math.abs(r));
@@ -143,8 +142,6 @@ export function analyzeAudioDna(buffer: AudioSignalBuffer): AudioDnaReport {
   }
 
   const rms = Math.sqrt(sumMonoSq / analyzedSamples);
-  const leftRms = Math.sqrt(sumLeftSq / analyzedSamples);
-  const rightRms = Math.sqrt(sumRightSq / analyzedSamples);
   const midRms = Math.sqrt(sumMidSq / analyzedSamples);
   const sideRms = Math.sqrt(sumSideSq / analyzedSamples);
   const totalBandEnergy = lowSq + midSq + highSq || 1e-12;
