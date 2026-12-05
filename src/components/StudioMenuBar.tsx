@@ -1,7 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
+import { Minus, Square, X } from 'lucide-react';
 import type { WorkspaceView } from '../types/daw';
 
 type MenuName = 'File' | 'Edit' | 'View';
+
+interface CadenceDesktopBridge {
+  minimizeWindow: () => Promise<boolean>;
+  toggleMaximize: () => Promise<boolean>;
+  isMaximized: () => Promise<boolean>;
+  closeWindow: () => Promise<boolean>;
+}
 
 interface StudioMenuBarProps {
   canUndo: boolean;
@@ -38,11 +46,15 @@ export function StudioMenuBar({
   onSelectView,
 }: StudioMenuBarProps) {
   const [openMenu, setOpenMenu] = useState<MenuName | null>(null);
+  const [isMaximized, setIsMaximized] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const projectInputRef = useRef<HTMLInputElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
+    const desktop = (window as Window & { cadenceDesktop?: CadenceDesktopBridge }).cadenceDesktop;
+    void desktop?.isMaximized().then(setIsMaximized).catch(() => undefined);
+
     const handlePointerDown = (event: PointerEvent) => {
       if (event.target instanceof Node && !rootRef.current?.contains(event.target)) {
         setOpenMenu(null);
@@ -86,7 +98,7 @@ export function StudioMenuBar({
   };
 
   const menuButtonClass = (menu: MenuName) =>
-    `px-3 h-8 rounded-md text-[12px] font-semibold tracking-wide transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D09A64] ${
+    `px-3 h-8 rounded-md text-[12px] font-semibold tracking-wide transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D09A64] [-webkit-app-region:no-drag] ${
       openMenu === menu
         ? 'bg-[#41463D] text-[#F0D0A9]'
         : 'text-[#C6C5B9] hover:bg-[#3A3F36] hover:text-[#F0EBDD]'
@@ -101,11 +113,13 @@ export function StudioMenuBar({
 
   const openProjectPicker = () => projectInputRef.current?.click();
   const openAudioPicker = () => audioInputRef.current?.click();
+  const desktop = (window as Window & { cadenceDesktop?: CadenceDesktopBridge }).cadenceDesktop;
+  const windowControlClass = 'w-9 h-8 inline-flex items-center justify-center rounded-md text-[#BFC1B4] hover:bg-[#41463D] hover:text-[#F0EBDD] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D09A64] [-webkit-app-region:no-drag]';
 
   return (
     <div
       ref={rootRef}
-      className="relative z-50 h-9 shrink-0 flex items-center gap-1 px-3 bg-[#242720] border-b border-white/[0.09] select-none"
+      className="relative z-50 h-9 shrink-0 flex items-center gap-1 px-3 bg-[#242720] border-b border-white/[0.09] select-none [-webkit-app-region:drag]"
       data-testid="studio-menubar"
     >
       <span className="mr-3 text-[10px] font-bold uppercase tracking-[0.16em] text-[#929487]">
@@ -113,7 +127,7 @@ export function StudioMenuBar({
       </span>
 
       {(['File', 'Edit', 'View'] as MenuName[]).map((menu) => (
-        <div key={menu} className="relative">
+        <div key={menu} className="relative [-webkit-app-region:no-drag]">
           <button
             type="button"
             className={menuButtonClass(menu)}
@@ -196,8 +210,40 @@ export function StudioMenuBar({
         </div>
       ))}
 
-      <div className="ml-auto pr-2 text-[10px] font-medium tracking-wide text-[#898D80]">
+      <div className="ml-auto flex items-center gap-2 pr-3 text-[9px] font-semibold tracking-[0.12em] text-[#898D80] [-webkit-app-region:no-drag]">
         DARK · EYE COMFORT
+      </div>
+
+      <div className="h-full flex items-center gap-0.5 border-l border-white/[0.08] pl-2 [-webkit-app-region:no-drag]">
+        <button
+          type="button"
+          className={windowControlClass}
+          title="Minimize"
+          aria-label="Minimize window"
+          onClick={() => void desktop?.minimizeWindow()}
+        >
+          <Minus className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          className={windowControlClass}
+          title={isMaximized ? 'Restore' : 'Maximize'}
+          aria-label={isMaximized ? 'Restore window' : 'Maximize window'}
+          onClick={() => {
+            void desktop?.toggleMaximize().then(setIsMaximized).catch(() => undefined);
+          }}
+        >
+          {isMaximized ? <Copy className="w-3.5 h-3.5" /> : <Square className="w-3.5 h-3.5" />}
+        </button>
+        <button
+          type="button"
+          className="w-9 h-8 inline-flex items-center justify-center rounded-md text-[#BFC1B4] hover:bg-[#A6453C] hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D09A64] [-webkit-app-region:no-drag]"
+          title="Close"
+          aria-label="Close window"
+          onClick={() => void desktop?.closeWindow()}
+        >
+          <X className="w-4 h-4" />
+        </button>
       </div>
 
       <input
