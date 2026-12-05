@@ -52,7 +52,7 @@ const AUTOMATION_TARGETS = [
   { key: 'harmonicEnhancerAirDb', label: 'Harmonic Enhancer · Air Lift', min: 0, max: 12, unit: ' dB' },
   { key: 'crossfeedAmount', label: 'Headphone Crossfeed · Amount', min: 0, max: 0.7, unit: '' },
   { key: 'dynamicTransientShaperAttack', label: 'Dynamic Transient Shaper · Attack', min: -1, max: 1, unit: '' },
-] as const;;
+] as const;
 
 interface AdvancedEffectsPanelProps {
   value: AdvancedFxState;
@@ -132,12 +132,12 @@ function Card({
   children: ReactNode;
 }) {
   return (
-    <section className="rounded-lg border border-white/[0.08] bg-[#13161D] p-4 space-y-3 min-w-0">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h3 className="text-sm font-semibold text-[#F3F4F6]">{title}</h3>
-          <p className="text-[10px] leading-relaxed text-[#7D8795] mt-1">{subtitle}</p>
-        </div>
+    <section
+      title={subtitle}
+      className="studio-panel p-4 space-y-3 min-w-0"
+    >
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="min-w-0 truncate text-sm font-semibold text-[#E8E5D9]">{title}</h3>
         <Toggle value={enabled} onChange={onToggle} />
       </div>
       {children}
