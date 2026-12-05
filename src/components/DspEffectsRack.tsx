@@ -290,39 +290,45 @@ export function DspEffectsRack({
 
   return (
     <section className="flex-1 min-h-0 flex flex-col bg-[#0E1014] overflow-hidden">
-      {/* Top Track Selector & Module Tabs */}
-      <div className="bg-[#14171F] border-b border-white/[0.08] px-6 py-3 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <label htmlFor="fx-track-select" className="text-xs font-medium text-[#9CA3AF]">
-            Active Channel
-          </label>
-          <select
-            id="fx-track-select"
-            value={track.id}
-            onChange={(e) => onSelectTrack(e.target.value)}
-            className="bg-[#0E1014] border border-white/[0.1] rounded px-3 py-1.5 text-xs font-semibold text-[#F3F4F6] focus:outline-none focus:border-amber-500"
-          >
-            {tracks.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </select>
+      <div className="studio-modulebar flex-col items-stretch">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <span className="studio-eyebrow">PROCESSING RACK</span>
+            <h2 className="mt-1 font-display text-sm font-semibold text-[#E8E5D9]">
+              DSP & Patchbay
+            </h2>
+          </div>
+          <div className="flex items-center gap-2">
+            <label htmlFor="fx-track-select" className="studio-eyebrow">
+              CHANNEL
+            </label>
+            <select
+              id="fx-track-select"
+              value={track.id}
+              onChange={(e) => onSelectTrack(e.target.value)}
+              className="min-w-[160px] rounded-lg border border-white/[0.1] bg-[#0E1014] px-3 py-2 text-xs font-semibold text-[#F3F4F6] focus:outline-none focus:border-amber-500"
+            >
+              {tracks.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
 
-        <div className="flex items-center gap-1 bg-[#0E1014] border border-white/[0.08] rounded p-1">
+        <div role="tablist" aria-label="Audio processing modules" className="studio-tablist">
           {FX_TABS.map((tab) => {
             const active = activeTab === tab.id;
             return (
               <button
                 key={tab.id}
                 type="button"
+                role="tab"
+                aria-selected={active}
+                aria-pressed={active}
                 onClick={() => setActiveTab(tab.id)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-sm transition-colors whitespace-nowrap shrink-0 ${
-                  active
-                    ? 'bg-[#222834] text-[#F59E0B]'
-                    : 'text-[#9CA3AF] hover:text-[#E6E8EC]'
-                }`}
+                className="studio-tab"
               >
                 {tab.label}
               </button>
@@ -331,8 +337,7 @@ export function DspEffectsRack({
         </div>
       </div>
 
-      {/* Main Module Workspace */}
-      <div className="flex-1 overflow-y-auto p-6">
+      <div className="flex-1 min-h-0 overflow-y-auto p-5">
         {activeTab === 'eq' && (
           <div className="max-w-6xl mx-auto space-y-5">
             <div className="flex items-center justify-between">
