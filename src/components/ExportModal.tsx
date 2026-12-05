@@ -96,6 +96,7 @@ export function ExportModal({
   const [isExporting, setIsExporting] = useState(false);
   const [doneMessage, setDoneMessage] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<MasterExportResult | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
@@ -112,6 +113,7 @@ export function ExportModal({
     setIsExporting(true);
     setDoneMessage(null);
     setLastResult(null);
+    setErrorMessage(null);
     try {
       if (exportScope === 'master') {
         const res = await onExportMaster();
@@ -125,6 +127,8 @@ export function ExportModal({
           `Rendered ${res.trackCount} individual track stems (${formatBytes(res.totalBytes)} total).`
         );
       }
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'The offline export could not be completed.');
     } finally {
       setIsExporting(false);
     }
@@ -407,7 +411,7 @@ export function ExportModal({
               {lastResult && (
                 <div className="grid grid-cols-4 gap-2 pt-1.5 border-t border-emerald-500/20 font-mono text-[11px] tabular-nums text-emerald-200">
                   <div>
-                    <div className="text-[9px] text-emerald-400/80">Integrated</div>
+                    <div className="text-[9px] text-emerald-400/80">Loudness est.</div>
                     <div>{lastResult.integratedLufs.toFixed(1)} LUFS</div>
                   </div>
                   <div>
@@ -427,6 +431,16 @@ export function ExportModal({
                   </div>
                 </div>
               )}
+              {lastResult && (
+                <p className="border-t border-emerald-500/20 pt-1.5 text-[10px] leading-relaxed text-emerald-200/75">
+                  Loudness is an RMS-derived engine estimate, not a certified ITU-R BS.1770 integrated loudness measurement.
+                </p>
+              )}
+            </div>
+          )}
+          {errorMessage && (
+            <div role="alert" className="rounded border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
+              {errorMessage}
             </div>
           )}
         </div>
