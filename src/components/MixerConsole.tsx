@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { DitherAlgorithm, MasterBusState, MeterSnapshot, Track, VcaGroup } from '../types/daw';
 import { getDitherSpecs } from '../dsp/dynamicsAndMeters';
 import { BroadcastMetersView } from './BroadcastMetersView';
+import { MasteringStudio, type MasterRenderSummary } from './MasteringStudio';
 
 interface MixerConsoleProps {
   tracks: Track[];
@@ -13,6 +14,8 @@ interface MixerConsoleProps {
   onUpdateTrack: (trackId: string, patch: Partial<Track>) => void;
   onUpdateVcaGroup: (vcaId: string, patch: Partial<VcaGroup>) => void;
   onUpdateMaster: (patch: Partial<MasterBusState>) => void;
+  onAnalyzeMaster: () => Promise<MasterRenderSummary>;
+  onOpenExport: () => void;
 }
 
 export function MixerConsole({
@@ -25,8 +28,10 @@ export function MixerConsole({
   onUpdateTrack,
   onUpdateVcaGroup,
   onUpdateMaster,
+  onAnalyzeMaster,
+  onOpenExport,
 }: MixerConsoleProps) {
-  const [subView, setSubView] = useState<'console' | 'meters'>('console');
+  const [subView, setSubView] = useState<'console' | 'meters' | 'mastering'>('console');
   const corrPct = ((meters.phaseCorrelation + 1) / 2) * 100;
 
   return (
@@ -56,6 +61,14 @@ export function MixerConsole({
           >
             Meters & Bus
           </button>
+          <button
+            type="button"
+            onClick={() => setSubView('mastering')}
+            aria-pressed={subView === 'mastering'}
+            className={`studio-tab ${subView === 'mastering' ? 'is-selected' : ''}`}
+          >
+            Mastering Studio
+          </button>
         </div>
       </div>
 
@@ -67,6 +80,15 @@ export function MixerConsole({
           selectedTrackId={selectedTrackId}
           onSelectTrack={onSelectTrack}
           onUpdateTrack={onUpdateTrack}
+        />
+      ) : subView === 'mastering' ? (
+        <MasteringStudio
+          master={master}
+          meters={meters}
+          trackCount={tracks.length}
+          onUpdateMaster={onUpdateMaster}
+          onAnalyze={onAnalyzeMaster}
+          onOpenExport={onOpenExport}
         />
       ) : (
         <div className="flex-1 min-h-0 flex overflow-x-auto p-5 gap-4">
