@@ -16,6 +16,7 @@ import { renderAdvancedFxBuffer } from '../dsp/advancedFxRender';
 import { NodePatchbayView } from './NodePatchbayView';
 import { ChromaticTunerPanel } from './ChromaticTunerPanel';
 import { AdvancedEffectsPanel } from './AdvancedEffectsPanel';
+import { VoiceToneStudio } from './VoiceToneStudio';
 
 interface DspEffectsRackProps {
   tracks: Track[];
@@ -38,6 +39,7 @@ type FxTab =
   | 'eq'
   | 'dynamics'
   | 'vocal'
+  | 'voiceTone'
   | 'spatial'
   | 'spatial3d'
   | 'analog'
@@ -50,6 +52,7 @@ const FX_TABS: { id: FxTab; label: string }[] = [
   { id: 'eq', label: '8-Band EQ' },
   { id: 'dynamics', label: 'Dynamics' },
   { id: 'vocal', label: 'Vocal Suite' },
+  { id: 'voiceTone', label: 'Voice Tone · 20' },
   { id: 'spatial', label: 'Reverb & Delay' },
   { id: 'spatial3d', label: '3D Spatial HRTF' },
   { id: 'analog', label: 'WDF Analog & M/S' },
@@ -1064,6 +1067,19 @@ export function DspEffectsRack({
               </div>
             </div>
           </div>
+        )}
+
+        {activeTab === 'voiceTone' && (
+          <VoiceToneStudio
+            fx={fx.advanced}
+            isPlaying={isPlaying}
+            onChange={(patch) =>
+              onUpdateTrackFx(track.id, (prev) => ({
+                ...prev,
+                advanced: { ...prev.advanced, ...patch },
+              }))
+            }
+          />
         )}
 
         {activeTab === 'spatial' && (
