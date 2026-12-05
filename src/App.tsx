@@ -418,7 +418,7 @@ export default function App() {
   );
 
   const handleMoveClipToTrack = useCallback(
-    (sourceTrackId: string, targetTrackId: string, clipId: string) => {
+    (sourceTrackId: string, targetTrackId: string, clipId: string, startTimeSec: number) => {
       if (sourceTrackId === targetTrackId) return;
       const current = projectRef.current;
       const sourceTrack = current.tracks.find((track) => track.id === sourceTrackId);
@@ -433,7 +433,7 @@ export default function App() {
             return { ...track, clips: track.clips.filter((item) => item.id !== clipId) };
           }
           if (track.id === targetTrackId) {
-            return { ...track, clips: [...track.clips, clip] };
+            return { ...track, clips: [...track.clips, { ...clip, startTimeSec }] };
           }
           return track;
         }),
