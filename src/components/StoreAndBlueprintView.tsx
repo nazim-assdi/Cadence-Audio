@@ -143,23 +143,22 @@ export function StoreAndBlueprintView({
 
   return (
     <section className="flex-1 min-h-0 flex flex-col bg-[#0E1014] overflow-hidden">
-      <div className="bg-[#14171F] border-b border-white/[0.08] px-6 py-3 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-sm font-bold text-[#F3F4F6]">
-            Scripting Macros, Batch Queue, Copyright Guard & Store
+      <div className="studio-modulebar shrink-0">
+        <div className="min-w-0">
+          <span className="studio-eyebrow">WORKFLOW & RESOURCES</span>
+          <h1 className="mt-1 font-display text-sm font-semibold text-[#E8E5D9]">
+            Studio Tools
           </h1>
-          <p className="text-xs text-[#9CA3AF]">
-            Deterministic studio macro automation, multi-file pure-DSP batch processor, acoustic copyright scanner, and C++20 specs.
+          <p className="mt-1 text-[11px] text-[#B8B7AA]">
+            Macros, batch processing, clearance checks, presets and technical references
           </p>
         </div>
 
-        <div className="flex items-center gap-1 bg-[#0E1014] border border-white/[0.08] rounded p-1">
+        <div className="studio-tablist">
           <button
             type="button"
             onClick={() => setActiveTab('macros')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-sm transition-colors ${
-              activeTab === 'macros' ? 'bg-[#222834] text-[#F59E0B]' : 'text-[#9CA3AF] hover:text-[#E6E8EC]'
-            }`}
+            aria-pressed={activeTab === 'macros'} className={`studio-tab ${activeTab === 'macros' ? 'is-selected' : ''}`}
           >
             <Terminal className="w-3.5 h-3.5" />
             <span>Macro Scripting</span>
@@ -167,9 +166,7 @@ export function StoreAndBlueprintView({
           <button
             type="button"
             onClick={() => setActiveTab('batch')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-sm transition-colors ${
-              activeTab === 'batch' ? 'bg-[#222834] text-[#F59E0B]' : 'text-[#9CA3AF] hover:text-[#E6E8EC]'
-            }`}
+            aria-pressed={activeTab === 'batch'} className={`studio-tab ${activeTab === 'batch' ? 'is-selected' : ''}`}
           >
             <Layers className="w-3.5 h-3.5" />
             <span>Batch Processor</span>
@@ -177,9 +174,7 @@ export function StoreAndBlueprintView({
           <button
             type="button"
             onClick={() => setActiveTab('guard')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-sm transition-colors ${
-              activeTab === 'guard' ? 'bg-[#222834] text-[#F59E0B]' : 'text-[#9CA3AF] hover:text-[#E6E8EC]'
-            }`}
+            aria-pressed={activeTab === 'guard'} className={`studio-tab ${activeTab === 'guard' ? 'is-selected' : ''}`}
           >
             <ShieldCheck className="w-3.5 h-3.5" />
             <span>Copyright Guard</span>
@@ -187,9 +182,7 @@ export function StoreAndBlueprintView({
           <button
             type="button"
             onClick={() => setActiveTab('store')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-sm transition-colors ${
-              activeTab === 'store' ? 'bg-[#222834] text-[#F59E0B]' : 'text-[#9CA3AF] hover:text-[#E6E8EC]'
-            }`}
+            aria-pressed={activeTab === 'store'} className={`studio-tab ${activeTab === 'store' ? 'is-selected' : ''}`}
           >
             <Store className="w-3.5 h-3.5" />
             <span>Preset & Loop Store</span>
@@ -197,9 +190,7 @@ export function StoreAndBlueprintView({
           <button
             type="button"
             onClick={() => setActiveTab('blueprint')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-sm transition-colors ${
-              activeTab === 'blueprint' ? 'bg-[#222834] text-[#F59E0B]' : 'text-[#9CA3AF] hover:text-[#E6E8EC]'
-            }`}
+            aria-pressed={activeTab === 'blueprint'} className={`studio-tab ${activeTab === 'blueprint' ? 'is-selected' : ''}`}
           >
             <Code2 className="w-3.5 h-3.5" />
             <span>C++ Blueprint</span>
