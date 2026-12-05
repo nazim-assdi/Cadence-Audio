@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { CheckCircle2, Music2, Play, Square, WandSparkles } from 'lucide-react';
 import type { Track } from '../types/daw';
 import type { SynthWaveform } from '../dsp/audioUtilities';
@@ -45,7 +46,7 @@ function SelectField({
   label: string;
   value: string;
   onChange: (value: string) => void;
-  children: React.ReactNode;
+  children: ReactNode;
 }) {
   return (
     <label className="block min-w-0 space-y-1.5">
