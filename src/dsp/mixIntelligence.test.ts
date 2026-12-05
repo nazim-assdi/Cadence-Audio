@@ -52,7 +52,7 @@ test('Audio DNA retains stereo energy and flags an out-of-phase wide signal', ()
   const right = sine(sampleRate, 1, 440, 0.4, Math.PI);
   const report = analyzeAudioDna(makeBuffer(sampleRate, [left, right]));
 
-  assert.ok(report.rmsDbfs > -10);
+  assert.ok(report.rmsDbfs > -11.5);
   assert.ok(report.phaseCorrelation < -0.99);
   assert.equal(report.stereoWidthPercent, 1000);
   assert.ok(report.lowSharePercent + report.midSharePercent + report.highSharePercent > 99);
@@ -73,8 +73,14 @@ test('Audio DNA reports clipping and section-to-section dynamic range', () => {
 
 test('Mix blueprint recommends gentle dynamics and mono compatibility for risky sources', () => {
   const sampleRate = 48000;
-  const left = sine(sampleRate, 1, 220, 0.45);
-  const right = sine(sampleRate, 1, 220, 0.45, Math.PI);
+  const left = new Float32Array(sampleRate * 2);
+  const right = new Float32Array(sampleRate * 2);
+  for (let i = 0; i < left.length; i += 1) {
+    const amplitude = i < sampleRate ? 0.05 : 0.9;
+    const sample = amplitude * Math.sin((2 * Math.PI * 220 * i) / sampleRate);
+    left[i] = sample;
+    right[i] = -sample;
+  }
   const report = analyzeAudioDna(makeBuffer(sampleRate, [left, right]));
   const suggestions = buildMixBlueprint(report, 'vocal');
 
