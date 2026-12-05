@@ -303,13 +303,17 @@ export function DspEffectsRack({
       });
     }
 
-    onUpdateTrackFx(track.id, (previous) => {
-      let eqEnabled = previous.eqEnabled;
-      let eqBands = previous.eqBands;
-      let compressor = previous.compressor;
-      let analog = previous.analog;
+    const fxSuggestions = actionable.filter((suggestion) =>
+      suggestion.change?.kind !== 'track-trim'
+    );
+    if (fxSuggestions.length > 0) {
+      onUpdateTrackFx(track.id, (previous) => {
+        let eqEnabled = previous.eqEnabled;
+        let eqBands = previous.eqBands;
+        let compressor = previous.compressor;
+        let analog = previous.analog;
 
-      for (const suggestion of actionable) {
+        for (const suggestion of fxSuggestions) {
         const change = suggestion.change;
         if (!change) continue;
 
@@ -332,8 +336,9 @@ export function DspEffectsRack({
         }
       }
 
-      return { ...previous, eqEnabled, eqBands, compressor, analog };
-    });
+        return { ...previous, eqEnabled, eqBands, compressor, analog };
+      });
+    }
     setDspStatusMsg(`Applied ${actionable.length} Mix Intelligence suggestion(s). Use Undo to step back through the changes.`);
   };
 
