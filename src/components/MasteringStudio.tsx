@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
 import {
   Activity,
   AudioWaveform,
@@ -133,7 +134,7 @@ function MetricCard({ label, value, detail }: { label: string; value: string; de
   );
 }
 
-function SectionTitle({ icon, children }: { icon: React.ReactNode; children: React.ReactNode }) {
+function SectionTitle({ icon, children }: { icon: ReactNode; children: ReactNode }) {
   return (
     <div className="flex items-center gap-2">
       <span className="text-[#D09A64]">{icon}</span>
