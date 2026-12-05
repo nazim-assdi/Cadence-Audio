@@ -8,7 +8,7 @@ interface TopBarProps {
 
 const NAV_ITEMS: { id: WorkspaceView; label: string }[] = [
   { id: 'arrange', label: 'Arrange & Video' },
-  { id: 'mixer', label: 'Mixer & Meters' },
+  { id: 'mixer', label: 'Mixer & Mastering' },
   { id: 'fx', label: 'DSP & Patchbay' },
   { id: 'record', label: 'Record Studio' },
   { id: 'generative', label: 'Generative & Stems' },
