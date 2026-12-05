@@ -50,10 +50,12 @@ function ProfileResults({
   report,
   suggestions,
   onApply,
+  applied,
 }: {
   report: AudioDnaReport;
   suggestions: MixBlueprintSuggestion[];
   onApply: () => void;
+  applied: boolean;
 }) {
   const actionableCount = suggestions.filter((suggestion) => suggestion.change !== null).length;
   const duration = report.durationSec >= 60
@@ -137,12 +139,12 @@ function ProfileResults({
 
           <button
             type="button"
-            disabled={actionableCount === 0}
+            disabled={actionableCount === 0 || applied}
             onClick={onApply}
             className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg border border-[#D09A64]/40 bg-[#B8794B] px-4 text-xs font-bold text-[#241E17] transition-colors hover:bg-[#D09A64] disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Sparkles className="h-3.5 w-3.5" />
-            Apply mix blueprint
+            {applied ? 'Blueprint applied · Re-analyze to refresh' : 'Apply mix blueprint'}
           </button>
         </section>
       </div>
@@ -162,10 +164,12 @@ export function MixIntelligenceStudio({
   const [report, setReport] = useState<AudioDnaReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
+  const [applied, setApplied] = useState(false);
 
   useEffect(() => {
     setReport(null);
     setError(null);
+    setApplied(false);
   }, [buffer, track.id]);
 
   const suggestions = useMemo(
@@ -180,6 +184,7 @@ export function MixIntelligenceStudio({
     }
     setAnalyzing(true);
     setError(null);
+    setApplied(false);
     try {
       const nextReport = analyzeAudioDna(buffer);
       setReport(nextReport);
@@ -239,7 +244,11 @@ export function MixIntelligenceStudio({
           <ProfileResults
             report={report}
             suggestions={suggestions}
-            onApply={() => onApply(suggestions)}
+            applied={applied}
+            onApply={() => {
+              onApply(suggestions);
+              setApplied(true);
+            }}
           />
         ) : (
           <section className="studio-panel flex min-h-[240px] flex-col items-center justify-center gap-3 p-8 text-center">
