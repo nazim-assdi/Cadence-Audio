@@ -21,7 +21,14 @@ export class BS1770LoudnessMeter {
  private readonly ls:State={z1:0,z2:0};private readonly lh:State={z1:0,z2:0};private readonly rs:State={z1:0,z2:0};private readonly rh:State={z1:0,z2:0};
  private readonly mFrames:number;private readonly sFrames:number;private readonly step:number;
  private readonly mRing:Float64Array;private readonly sRing:Float64Array;
- private mi=0,mc=0,si=0,scount=0,total=0,me=0,se=0;private readonly blocks:number[]=[];
+ private mi=0;
+ private mc=0;
+ private si=0;
+ private scount=0;
+ private total=0;
+ private me=0;
+ private se=0;
+ private readonly blocks:number[]=[];
  constructor(private readonly sampleRate:number){
   if(!Number.isFinite(sampleRate)||sampleRate<8000)throw new RangeError("Meter sample rate must be at least 8 kHz.");
   this.sc=shelf(sampleRate);this.hc=highpass(sampleRate);this.mFrames=Math.round(sampleRate*.4);this.sFrames=Math.round(sampleRate*3);this.step=Math.round(sampleRate*.1);
