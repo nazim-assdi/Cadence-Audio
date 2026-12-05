@@ -4,7 +4,7 @@ export type EditTool = 'select' | 'split' | 'trim' | 'slip' | 'fade';
 
 export type GridSnap = 'bar' | 'beat' | '1/4' | '1/8' | '1/16' | 'off';
 
-export type WorkspaceView = 'arrange' | 'mixer' | 'fx' | 'generative' | 'record' | 'ecosystem';
+export type WorkspaceView = 'arrange' | 'mixer' | 'fx' | 'midi' | 'generative' | 'record' | 'ecosystem';
 
 export type RecordInputMode = 'microphone' | 'internal-bus';
 export type RecordChannelMode = 'stereo' | 'mono-left' | 'mono-right';
@@ -489,6 +489,13 @@ export interface VcaGroup {
   mute: boolean;
 }
 
+export type MidiWaveform = 'sine' | 'triangle' | 'sawtooth' | 'square';
+export interface MidiNote { id:string; pitch:number; startBeat:number; durationBeats:number; velocity:number; }
+export interface MidiClip { id:string; name:string; startBeat:number; lengthBeats:number; notes:MidiNote[]; }
+export interface MidiInstrumentState {
+  waveform:MidiWaveform; attackMs:number; decayMs:number; sustain:number; releaseMs:number;
+  cutoffHz:number; resonance:number; detuneCents:number; secondOscillatorMix:number; outputLevel:number;
+}
 export interface Track {
   id: string;
   name: string;
@@ -508,6 +515,9 @@ export interface Track {
   sendDelay: number; // 0 to 1
   sendPreFader: boolean;
   clips: AudioClip[];
+  /** Native project MIDI clips; preserved as editable note events. */
+  midiClips?: MidiClip[];
+  instrument?: MidiInstrumentState;
   fx: TrackFxState;
   /** Advanced FX parameter automation, stored as normalized 0..1 keyframes keyed by AdvancedFxState field. */
   fxAutomation?: Partial<Record<keyof AdvancedFxState, AutomationKeyframe[]>>;

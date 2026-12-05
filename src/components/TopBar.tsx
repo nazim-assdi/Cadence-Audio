@@ -10,6 +10,7 @@ const NAV_ITEMS: { id: WorkspaceView; label: string }[] = [
   { id: 'arrange', label: 'Arrange & Video' },
   { id: 'mixer', label: 'Mixer & Mastering' },
   { id: 'fx', label: 'DSP & Patchbay' },
+  { id: 'midi', label: 'Piano Roll' },
   { id: 'record', label: 'Record Studio' },
   { id: 'generative', label: 'Generative & Stems' },
   { id: 'ecosystem', label: 'Macros & Store' },

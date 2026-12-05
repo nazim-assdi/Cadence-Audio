@@ -93,7 +93,7 @@ test('deterministic studio macro renames tracks and generates algorithmic synth 
 
 test('offline batch processor normalizes LUFS, resamples, and writes valid RIFF WAV', () => {
   const sr = 48000;
-  const len = 4800;
+  const len = 48000;
   const l = new Float32Array(len);
   const r = new Float32Array(len);
   for (let i = 0; i < len; i++) {

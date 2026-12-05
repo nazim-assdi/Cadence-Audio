@@ -460,7 +460,7 @@ export function MasteringStudio({
                   <p className="text-[10px] text-amber-200">Delivery settings changed after this render. Run analysis again before exporting.</p>
                 )}
                 <p className="text-[10px] leading-relaxed text-[#96988C]">
-                  {targetTone}. Current engine loudness readout is an RMS-derived estimate, not a certified ITU-R BS.1770 integrated loudness measurement.
+                  {targetTone}. Loudness uses K-weighted 400 ms / 3 s windows and absolute/relative gating in a BS.1770-style implementation; it has not undergone independent standards certification. True peak uses 4× windowed-sinc interpolation. The dynamics stage is still not a look-ahead brickwall limiter.
                 </p>
               </div>
             )}
@@ -491,7 +491,7 @@ export function MasteringStudio({
             <div>
               <p className="text-xs font-semibold text-[#E8E5D9]">Mastering quality note</p>
               <p className="mt-1 text-[10px] leading-relaxed text-[#96988C]">
-                The offline chain provides a master-bus dynamics stage, normalization, a post-pass peak safety reduction and export dithering. It is not a dedicated look-ahead true-peak brickwall limiter or a standards-certified loudness meter; listen on headphones and speakers and verify final delivery against the destination platform's requirements.
+                The offline chain provides a master-bus dynamics stage, BS.1770-style K-weighted and gated loudness analysis, 4× interpolated true-peak analysis, normalization, post-pass peak safety reduction and export dithering. The meter is not independently certified and the dynamics stage is not a dedicated look-ahead brickwall limiter; listen on headphones and speakers and verify final delivery against the destination platform's requirements.
               </p>
             </div>
           </div>

@@ -1,54 +1,9 @@
-/**
- * Computes True Peak level in dBTP using 4x linear/cubic oversampled peak detection approximation.
- */
-export function calculateTruePeakDb(left: Float32Array, right?: Float32Array): number {
-  let maxAbs = 0;
-  const checkChannel = (ch: Float32Array) => {
-    for (let i = 0; i < ch.length; i++) {
-      const a = Math.abs(ch[i]);
-      if (a > maxAbs) maxAbs = a;
-      if (i > 0 && i < ch.length - 1) {
-        // Quadratic inter-sample peak estimate
-        const prev = ch[i - 1];
-        const curr = ch[i];
-        const next = ch[i + 1];
-        const interp = Math.abs(curr + 0.125 * (next - prev));
-        if (interp > maxAbs) maxAbs = interp;
-      }
-    }
-  };
-
-  checkChannel(left);
-  if (right) checkChannel(right);
-
-  if (maxAbs <= 1e-7) return -100;
-  return 20 * Math.log10(maxAbs);
+import {BS1770LoudnessMeter,calculateIntegratedLufs,measureTruePeakDb} from './bs1770';
+export function calculateTruePeakDb(left:Float32Array,right?:Float32Array):number{return measureTruePeakDb(left,right);}
+export function calculateMomentaryLufs(left:Float32Array,right?:Float32Array,sampleRate=48000):number{
+ const meter=new BS1770LoudnessMeter(sampleRate);meter.push(left,right);return meter.getMetrics().momentary;
 }
-
-/**
- * Computes momentary LUFS loudness (ITU-R BS.1770 K-weighted approximation).
- */
-export function calculateMomentaryLufs(left: Float32Array, right?: Float32Array): number {
-  const len = left.length;
-  if (len === 0) return -70;
-
-  let sumSq = 0;
-  for (let i = 0; i < len; i++) {
-    const l = left[i];
-    sumSq += l * l;
-    if (right && i < right.length) {
-      const r = right[i];
-      sumSq += r * r;
-    }
-  }
-
-  const channels = right ? 2 : 1;
-  const meanSq = sumSq / (len * channels);
-  if (meanSq <= 1e-10) return -70;
-  // BS.1770 offset: -0.691 dB
-  const lufs = -0.691 + 10 * Math.log10(meanSq);
-  return Math.max(-70, Math.min(6, lufs));
-}
+export {calculateIntegratedLufs};
 
 /**
  * Evaluates soft-knee compressor transfer function (input dB -> output dB).
@@ -151,7 +106,8 @@ export function applyHighQualityMasterPass(
   options: {
     normalizeToLufs: number | null;
     truePeakCeilingDb: number; // e.g., -1.0, -0.5, or 0 (off)
-  }
+  },
+  sampleRate = 48000
 ): {
   left: Float32Array;
   right: Float32Array;
@@ -165,7 +121,7 @@ export function applyHighQualityMasterPass(
 
   let gainDb = 0;
   if (options.normalizeToLufs !== null) {
-    const currentLufs = calculateMomentaryLufs(left, right);
+    const currentLufs = calculateIntegratedLufs(left,right,sampleRate);
     if (currentLufs > -65) {
       gainDb = Math.max(-18, Math.min(18, options.normalizeToLufs - currentLufs));
     }
@@ -191,7 +147,7 @@ export function applyHighQualityMasterPass(
     peakDb = calculateTruePeakDb(outL, outR);
   }
 
-  const integratedLufs = calculateMomentaryLufs(outL, outR);
+  const integratedLufs = calculateIntegratedLufs(outL,outR,sampleRate);
   return {
     left: outL,
     right: outR,

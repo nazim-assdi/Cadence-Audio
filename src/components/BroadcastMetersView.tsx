@@ -239,7 +239,7 @@ export function BroadcastMetersView({
           </div>
         </div>
         <div className="p-3 bg-[#13161D] border border-white/[0.08] rounded">
-          <div className="text-[11px] text-[#9CA3AF]">True Peak (4x OS)</div>
+          <div className="text-[11px] text-[#9CA3AF]">True Peak (4× windowed-sinc)</div>
           <div
             className={`text-base font-semibold mt-0.5 ${
               meters.masterTruePeakDb > -1.0 ? 'text-red-400' : 'text-emerald-400'

@@ -101,9 +101,10 @@ test('phase correlation returns +1 for mono, -1 for inverted stereo', () => {
 });
 
 test('True Peak, LUFS, and Compressor transfer behave accurately', () => {
-  const sig = new Float32Array(4800).fill(0.5);
+  const sig = new Float32Array(48000);
+  for(let i=0;i<sig.length;i++)sig[i]=0.5*Math.sin(2*Math.PI*1000*i/48000);
   const peak = calculateTruePeakDb(sig);
-  const lufs = calculateMomentaryLufs(sig, sig);
+  const lufs = calculateMomentaryLufs(sig,sig,48000);
   assert.ok(Math.abs(peak - -6.02) < 0.1, `Expected -6.02 dBTP, got ${peak}`);
   assert.ok(Math.abs(lufs - -6.71) < 0.1, `Expected ~-6.71 LUFS, got ${lufs}`);
 
@@ -172,7 +173,7 @@ test('TPDF and RPDF dithering produce bounded LSB noise and clean 16-bit noise-s
 });
 
 test('applyHighQualityMasterPass normalizes LUFS and enforces True-Peak ceiling', () => {
-  const len = 2048;
+  const len = 48000;
   const left = new Float32Array(len);
   const right = new Float32Array(len);
   for (let i = 0; i < len; i++) {
@@ -184,7 +185,7 @@ test('applyHighQualityMasterPass normalizes LUFS and enforces True-Peak ceiling'
   const mastered = applyHighQualityMasterPass(left, right, {
     normalizeToLufs: -14,
     truePeakCeilingDb: -1.0,
-  });
+  },48000);
 
   assert.ok(mastered.truePeakDb <= -0.95, `Expected <= -1.0 dBTP, got ${mastered.truePeakDb}`);
   assert.ok(Math.abs(mastered.integratedLufs - -14) < 1.0, `Expected ~-14 LUFS, got ${mastered.integratedLufs}`);

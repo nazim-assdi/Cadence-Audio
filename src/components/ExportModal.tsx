@@ -433,7 +433,7 @@ export function ExportModal({
               )}
               {lastResult && (
                 <p className="border-t border-emerald-500/20 pt-1.5 text-[10px] leading-relaxed text-emerald-200/75">
-                  Loudness is an RMS-derived engine estimate, not a certified ITU-R BS.1770 integrated loudness measurement.
+                  Loudness uses K-weighted windows and absolute/relative gating in a BS.1770-style implementation; it is not independently certified. True peak uses 4× windowed-sinc interpolation.
                 </p>
               )}
             </div>

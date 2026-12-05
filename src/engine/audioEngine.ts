@@ -1,10 +1,7 @@
-import type { DawProject, MeterSnapshot, RecordingConfig, Track } from '../types/daw';
-import {
-  applyHighQualityMasterPass,
-  calculateMomentaryLufs,
-  calculateTruePeakDb,
-  encodeWavBuffer,
-} from '../dsp/dynamicsAndMeters';
+import type {DawProject,MeterSnapshot,RecordingConfig,Track,MidiInstrumentState} from '../types/daw';
+import {applyHighQualityMasterPass,encodeWavBuffer} from '../dsp/dynamicsAndMeters';
+import {BS1770LoudnessMeter,measureTruePeakDb} from '../dsp/bs1770';
+import {DEFAULT_MIDI_INSTRUMENT,midiNoteToFrequency} from '../dsp/midiEngine';
 import { calculatePhaseCorrelation } from '../dsp/midSide';
 import {
   applyInputChannelAndPreamp,
@@ -25,6 +22,39 @@ interface ActivePlaybackNode {
   source: AudioBufferSourceNode;
   clipGain: GainNode;
   trackId: string;
+}
+interface ActiveMidiVoice {oscillators:OscillatorNode[];nodes:AudioNode[];}
+function clampSynthValue(value:number):number{return Math.max(0,Math.min(1,Number.isFinite(value)?value:0));}
+function scheduleMidiVoice(ctx:BaseAudioContext,destination:AudioNode,pitch:number,when:number,totalDuration:number,velocity:number,instrument:MidiInstrumentState,elapsed=0):ActiveMidiVoice{
+ const duration=Math.max(.015,totalDuration),passed=Math.max(0,Math.min(duration,elapsed)),remaining=Math.max(.015,duration-passed);
+ const attack=Math.max(.001,instrument.attackMs/1000),decay=Math.max(.005,instrument.decayMs/1000),release=Math.max(.01,instrument.releaseMs/1000);
+ const peak=Math.max(.0001,Math.min(.45,instrument.outputLevel*clampSynthValue(velocity)*.32)),sustain=Math.max(.0001,peak*clampSynthValue(instrument.sustain));
+ const noteEnd=when+remaining,releaseEnd=noteEnd+release;
+ const filter=ctx.createBiquadFilter();filter.type='lowpass';
+ filter.frequency.setValueAtTime(Math.max(80,Math.min(ctx.sampleRate*.48,instrument.cutoffHz)),when);
+ filter.Q.setValueAtTime(Math.max(.1,Math.min(18,instrument.resonance)),when);
+ const envelope=ctx.createGain();
+ const level=passed<attack?peak*passed/attack:passed<attack+decay?peak+(sustain-peak)*(passed-attack)/decay:sustain;
+ envelope.gain.setValueAtTime(Math.max(.0001,level),when);
+ if(passed<attack&&attack<duration)envelope.gain.linearRampToValueAtTime(peak,when+attack-passed);
+ if(passed<attack+decay&&attack+decay<duration)envelope.gain.linearRampToValueAtTime(sustain,when+attack+decay-passed);
+ const endLevel=duration<attack?peak*duration/attack:duration<attack+decay?peak+(sustain-peak)*(duration-attack)/decay:sustain;
+ envelope.gain.setValueAtTime(Math.max(.0001,endLevel),noteEnd);
+ envelope.gain.linearRampToValueAtTime(.0001,releaseEnd);
+ filter.connect(envelope);envelope.connect(destination);
+ const frequency=midiNoteToFrequency(pitch),primary=ctx.createOscillator();
+ primary.type=instrument.waveform;primary.frequency.setValueAtTime(frequency,when);
+ primary.detune.setValueAtTime(-instrument.detuneCents/2,when);primary.connect(filter);
+ const oscillators=[primary],nodes:AudioNode[]=[primary,filter,envelope];
+ if(instrument.secondOscillatorMix>.0001){
+  const second=ctx.createOscillator(),secondGain=ctx.createGain();
+  second.type=instrument.waveform;second.frequency.setValueAtTime(frequency,when);
+  second.detune.setValueAtTime(instrument.detuneCents/2,when);
+  secondGain.gain.setValueAtTime(clampSynthValue(instrument.secondOscillatorMix),when);
+  second.connect(secondGain);secondGain.connect(filter);oscillators.push(second);nodes.push(second,secondGain);
+ }
+ for(const oscillator of oscillators){oscillator.start(when);oscillator.stop(releaseEnd+.025);}
+ return {oscillators,nodes};
 }
 
 interface TrackAudioNodes {
@@ -123,6 +153,9 @@ export class StudioAudioEngine {
   private ctx: AudioContext | null = null;
   private sources: Record<string, AudioBuffer> = {};
   private activeNodes: ActivePlaybackNode[] = [];
+  private activeMidiVoices:ActiveMidiVoice[]=[];
+  private loudnessMeter=new BS1770LoudnessMeter(48000);
+  private lastMeterCaptureSec=0;
   private trackNodes: Map<string, TrackAudioNodes> = new Map();
   private advancedFxModulePromise: Promise<boolean> | null = null;
   private advancedFxRealtimeReady = false;
@@ -149,8 +182,6 @@ export class StudioAudioEngine {
   private isPlaying = false;
   private playheadBaseSec = 0;
   private ctxStartSec = 0;
-  private integratedLufsAccum: number[] = [];
-  private shortTermLufsAccum: number[] = [];
 
   // Metronome scheduler state
   private metronomeTimer: number | null = null;
@@ -870,8 +901,8 @@ export class StudioAudioEngine {
     this.playheadBaseSec = Math.max(0, startTimeSec);
     this.ctxStartSec = ctx.currentTime;
     this.isPlaying = true;
-    this.integratedLufsAccum = [];
-    this.shortTermLufsAccum = [];
+    this.loudnessMeter = new BS1770LoudnessMeter(ctx.sampleRate);
+    this.lastMeterCaptureSec = ctx.currentTime;
     for (const track of project.tracks) {
       const worklet = this.trackNodes.get(track.id)?.advancedFxNode;
       worklet?.port.postMessage({ type: 'transport', playing: true, startTimeSec: this.playheadBaseSec });
@@ -943,6 +974,14 @@ export class StudioAudioEngine {
 
         this.activeNodes.push({ source, clipGain, trackId: track.id });
       }
+      for(const midiClip of track.midiClips??[])for(const note of midiClip.notes){
+        const noteStart=((midiClip.startBeat+note.startBeat)*60)/project.bpm;
+        const noteDuration=(note.durationBeats*60)/project.bpm;
+        if(noteStart+noteDuration<=startTimeSec)continue;
+        const elapsed=Math.max(0,startTimeSec-noteStart);
+        const when=ctx.currentTime+Math.max(0,noteStart-startTimeSec);
+        this.activeMidiVoices.push(scheduleMidiVoice(ctx,nodes.inputGain,note.pitch,when,noteDuration,note.velocity,track.instrument??DEFAULT_MIDI_INSTRUMENT,elapsed));
+      }
     }
   }
 
@@ -957,6 +996,11 @@ export class StudioAudioEngine {
       }
     }
     this.activeNodes = [];
+    for(const voice of this.activeMidiVoices){
+      for(const oscillator of voice.oscillators){try{oscillator.stop();}catch{/* already ended */}}
+      for(const node of voice.nodes){try{node.disconnect();}catch{/* disconnected */}}
+    }
+    this.activeMidiVoices=[];
   }
 
   public stop(): void {
@@ -1007,6 +1051,13 @@ export class StudioAudioEngine {
     gain.connect(this.dimGain ?? this.ctx.destination);
     osc.start(now);
     osc.stop(now + 0.38);
+  }
+
+  public async previewMidiNote(project:DawProject,trackId:string,pitch:number):Promise<void>{
+    const ctx=this.ensureInitialized(project);if(ctx.state==='suspended')await ctx.resume();
+    const track=project.tracks.find(t=>t.id===trackId);if(!track)return;
+    const nodes=this.getOrCreateTrackNodes(track);
+    this.activeMidiVoices.push(scheduleMidiVoice(ctx,nodes.inputGain,pitch,ctx.currentTime+.006,.48,.82,track.instrument??DEFAULT_MIDI_INSTRUMENT));
   }
 
   public async setReferenceTone(freqHz: number | null): Promise<void> {
@@ -1132,22 +1183,15 @@ export class StudioAudioEngine {
       if (aR > peakR) peakR = aR;
     }
 
-    const truePeakDb = calculateTruePeakDb(bufL, bufR);
-    const lufsMom = calculateMomentaryLufs(bufL, bufR);
-    if (lufsMom > -65) {
-      this.shortTermLufsAccum.push(lufsMom);
-      if (this.shortTermLufsAccum.length > 45) this.shortTermLufsAccum.shift();
-      this.integratedLufsAccum.push(lufsMom);
-      if (this.integratedLufsAccum.length > 240) this.integratedLufsAccum.shift();
+    const truePeakDb=measureTruePeakDb(bufL,bufR);
+    const now=this.ctx?.currentTime??this.lastMeterCaptureSec;
+    const freshFrames=Math.max(0,Math.min(bufL.length,Math.round((now-this.lastMeterCaptureSec)*(this.ctx?.sampleRate??48000))));
+    if(freshFrames>0){
+      this.loudnessMeter.push(bufL.subarray(bufL.length-freshFrames),bufR.subarray(bufR.length-freshFrames));
+      this.lastMeterCaptureSec=now;
     }
-    const lufsShort =
-      this.shortTermLufsAccum.length > 0
-        ? this.shortTermLufsAccum.reduce((a, b) => a + b, 0) / this.shortTermLufsAccum.length
-        : -70;
-    const lufsInt =
-      this.integratedLufsAccum.length > 0
-        ? this.integratedLufsAccum.reduce((a, b) => a + b, 0) / this.integratedLufsAccum.length
-        : -70;
+    const loudness=this.loudnessMeter.getMetrics();
+    const lufsMom=loudness.momentary,lufsShort=loudness.shortTerm,lufsInt=loudness.integrated;
 
     const correlation = calculatePhaseCorrelation(bufL, bufR);
 
@@ -1522,9 +1566,8 @@ export class StudioAudioEngine {
     const tailSec = project.master.exportTailSec ?? 1;
     let maxEndSec = 16;
     for (const t of project.tracks) {
-      for (const c of t.clips) {
-        maxEndSec = Math.max(maxEndSec, c.startTimeSec + c.durationSec);
-      }
+      for (const c of t.clips) maxEndSec=Math.max(maxEndSec,c.startTimeSec+c.durationSec);
+      for(const clip of t.midiClips??[])maxEndSec=Math.max(maxEndSec,((clip.startBeat+clip.lengthBeats)*60)/project.bpm);
     }
     maxEndSec += tailSec;
 
@@ -1849,6 +1892,11 @@ export class StudioAudioEngine {
         cGain.connect(trkGain);
         src.start(clip.startTimeSec, clip.sourceOffsetSec, clip.durationSec * clip.timeStretchRate);
       }
+      for(const midiClip of track.midiClips??[])for(const note of midiClip.notes){
+        const start=((midiClip.startBeat+note.startBeat)*60)/project.bpm;
+        const duration=(note.durationBeats*60)/project.bpm;
+        scheduleMidiVoice(offline,trkGain,note.pitch,start,duration,note.velocity,track.instrument??DEFAULT_MIDI_INSTRUMENT);
+      }
     }
 
     const rendered = await offline.startRendering();
@@ -1861,10 +1909,7 @@ export class StudioAudioEngine {
         : null;
     const truePeakCeilingDb = project.master.exportTruePeakCeilingDb ?? -1.0;
 
-    const mastered = applyHighQualityMasterPass(ch0, ch1, {
-      normalizeToLufs,
-      truePeakCeilingDb,
-    });
+    const mastered = applyHighQualityMasterPass(ch0,ch1,{normalizeToLufs,truePeakCeilingDb},sampleRate);
 
     const wavBuffer = encodeWavBuffer(
       [mastered.left, mastered.right],

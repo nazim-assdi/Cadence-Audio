@@ -40,6 +40,8 @@ import { VideoSyncLane } from './components/VideoSyncLane';
 import { DspEffectsRack } from './components/DspEffectsRack';
 import { MixerConsole } from './components/MixerConsole';
 import { GenerativeStudio } from './components/GenerativeStudio';
+import { PianoRollStudio } from './components/PianoRollStudio';
+import { createStarterMidiClip, DEFAULT_MIDI_INSTRUMENT } from './dsp/midiEngine';
 import { RecordStudioPanel } from './components/RecordStudioPanel';
 import { StoreAndBlueprintView } from './components/StoreAndBlueprintView';
 import { ExportModal } from './components/ExportModal';
@@ -641,6 +643,33 @@ export default function App() {
     };
     setProject((prev) => ({ ...prev, tracks: [...prev.tracks, newTrack] }));
     setSelectedTrackId(newTrack.id);
+  };
+
+  const handleAddMidiTrack = () => {
+    const stamp=Date.now();
+    const base=projectRef.current.tracks.find(t=>t.role==='keys')??projectRef.current.tracks[0];
+    if(!base)return;
+    const id='trk-midi-'+stamp;
+    const midiTrack:Track={
+      ...base,id,name:'MIDI Instrument '+(projectRef.current.tracks.filter(t=>t.instrument||t.midiClips).length+1),
+      role:'keys',color:'#D09A64',volumeDb:-8,pan:0,mute:false,solo:false,recordArm:false,
+      clips:[],midiClips:[createStarterMidiClip('midi-'+stamp,0)],instrument:{...DEFAULT_MIDI_INSTRUMENT},
+      fx:createDefaultTrackFx('keys'),showAutomation:false,activeAutomationParam:'volume',
+      automation:{
+        volume:[{id:'mv-'+stamp,timeSec:0,value:.8}],
+        pan:[{id:'mp-'+stamp,timeSec:0,value:.5}],
+        reverbMix:[{id:'mr-'+stamp,timeSec:0,value:.18}],
+        eqPresence:[{id:'me-'+stamp,timeSec:0,value:.5}],
+      },
+    };
+    commitProject(prev=>({...prev,tracks:[...prev.tracks,midiTrack]}));
+    setSelectedTrackId(id);setActiveView('midi');showNotice('Created a native MIDI instrument track with an editable four-bar pattern.');
+  };
+  const handleUpdateMidiClips=(trackId:string,midiClips:import('./types/daw').MidiClip[])=>{
+    commitProject(prev=>({...prev,tracks:prev.tracks.map(t=>t.id===trackId?{...t,midiClips}:t)}),120);
+  };
+  const handleUpdateMidiInstrument=(trackId:string,instrument:import('./types/daw').MidiInstrumentState)=>{
+    commitProject(prev=>({...prev,tracks:prev.tracks.map(t=>t.id===trackId?{...t,instrument}:t)}),250);
   };
 
   const handleImportAudioFile = async (file: File) => {
@@ -1378,6 +1407,20 @@ export default function App() {
               setRecordedTakes((prev) => prev.filter((item) => item.id !== take.id));
               showNotice(`Deleted recorded take "${take.name}".`);
             }}
+          />
+        )}
+
+        {activeView === 'midi' && (
+          <PianoRollStudio
+            bpm={project.bpm}
+            tracks={project.tracks}
+            selectedTrackId={selectedTrackId}
+            playheadSec={playheadSec}
+            onSelectTrack={setSelectedTrackId}
+            onAddMidiTrack={handleAddMidiTrack}
+            onUpdateMidiClips={handleUpdateMidiClips}
+            onUpdateInstrument={handleUpdateMidiInstrument}
+            onPreviewNote={(trackId,pitch)=>void audioEngine.previewMidiNote(projectRef.current,trackId,pitch)}
           />
         )}
 

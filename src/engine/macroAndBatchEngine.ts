@@ -5,7 +5,7 @@ import {
   type OversampleFactor,
 } from '../dsp/analogWdfAndVocoder';
 import {
-  calculateMomentaryLufs,
+  calculateIntegratedLufs,
   calculateTruePeakDb,
   encodeWavBuffer,
 } from '../dsp/dynamicsAndMeters';
@@ -312,8 +312,8 @@ export function processBatchStereoPcm(
     );
   }
 
-  const currentLufs = calculateMomentaryLufs(procL, procR);
-  const gainDb = Math.max(-18, Math.min(18, options.targetLufs - currentLufs));
+  const currentLufs=calculateIntegratedLufs(procL,procR,options.targetSampleRate);
+  const gainDb=currentLufs>-69?Math.max(-18,Math.min(18,options.targetLufs-currentLufs)):0;
   const gainLin = Math.pow(10, gainDb / 20);
 
   for (let i = 0; i < procL.length; i++) {
@@ -321,7 +321,7 @@ export function processBatchStereoPcm(
     procR[i] = Math.tanh(procR[i] * gainLin * 0.95);
   }
 
-  const achievedLufs = calculateMomentaryLufs(procL, procR);
+  const achievedLufs = calculateIntegratedLufs(procL,procR,options.targetSampleRate);
   const truePeakDb = calculateTruePeakDb(procL, procR);
   const wavBuffer = encodeWavBuffer(
     [procL, procR],
