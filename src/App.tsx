@@ -891,6 +891,17 @@ export default function App() {
     return newTracks.length;
   };
 
+  const handleAnalyzeMaster = async () => {
+    const res = await audioEngine.renderOfflineMasterAnalysis(project);
+    return {
+      integratedLufs: res.integratedLufs,
+      truePeakDb: res.truePeakDb,
+      durationSec: res.durationSec,
+      byteLength: res.wavBuffer.byteLength,
+      gainAppliedDb: res.gainAppliedDb,
+    };
+  };
+
   const handleExportMaster = async () => {
     const res = await audioEngine.renderOfflineMasterAnalysis(project);
     triggerDownload(
@@ -1285,6 +1296,8 @@ export default function App() {
               }))
             }
             onUpdateMaster={updateMaster}
+            onAnalyzeMaster={handleAnalyzeMaster}
+            onOpenExport={() => setIsExportOpen(true)}
           />
         )}
 
