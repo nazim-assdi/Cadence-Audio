@@ -334,3 +334,16 @@ section.rounded {
   border-color: var(--studio-border);
   box-shadow: 0 1px 3px rgba(7, 9, 6, 0.22);
 }
+
+
+/* Frameless desktop title area: drag the empty strip, never the controls. */
+[data-testid="studio-menubar"] {
+  -webkit-app-region: drag;
+  user-select: none;
+}
+[data-testid="studio-menubar"] button,
+[data-testid="studio-menubar"] input,
+[data-testid="studio-menubar"] [role="menu"],
+[data-testid="studio-menubar"] [data-no-drag] {
+  -webkit-app-region: no-drag;
+}
