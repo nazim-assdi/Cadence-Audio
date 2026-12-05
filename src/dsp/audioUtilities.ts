@@ -8,7 +8,7 @@ export interface DrumStepPattern {
 }
 
 export interface SynthSequenceNote {
-  step: number; // 0..15
+  step: number; // 16th-note step index; may extend across multiple bars
   midi: number; // e.g., 57 = A3
   durationSteps: number; // 1..4
 }
@@ -261,7 +261,13 @@ export function synthesizePolySynthBuffer(
   const safeBpm = Math.max(40, Math.min(240, bpm));
   const stepSec = 60 / safeBpm / 4;
   const barSec = stepSec * 16;
-  const totalSamples = Math.max(1024, Math.floor(barSec * sampleRate));
+  const requiredSteps = notes.reduce(
+    (maxStep, note) =>
+      Math.max(maxStep, Math.max(0, note.step) + Math.max(1, note.durationSteps)),
+    16
+  );
+  const bars = Math.max(1, Math.min(16, Math.ceil(requiredSteps / 16)));
+  const totalSamples = Math.max(1024, Math.floor(barSec * bars * sampleRate));
   const left = new Float32Array(totalSamples);
   const right = new Float32Array(totalSamples);
 
