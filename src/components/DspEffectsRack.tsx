@@ -17,6 +17,8 @@ import { NodePatchbayView } from './NodePatchbayView';
 import { ChromaticTunerPanel } from './ChromaticTunerPanel';
 import { AdvancedEffectsPanel } from './AdvancedEffectsPanel';
 import { VoiceToneStudio } from './VoiceToneStudio';
+import { MixIntelligenceStudio } from './MixIntelligenceStudio';
+import type { MixBlueprintSuggestion } from '../dsp/mixIntelligence';
 
 interface DspEffectsRackProps {
   tracks: Track[];
@@ -36,6 +38,7 @@ interface DspEffectsRackProps {
 }
 
 type FxTab =
+  | 'mixIntelligence'
   | 'eq'
   | 'dynamics'
   | 'vocal'
@@ -49,6 +52,7 @@ type FxTab =
   | 'advanced';
 
 const FX_TABS: { id: FxTab; label: string }[] = [
+  { id: 'mixIntelligence', label: 'Mix Intelligence' },
   { id: 'eq', label: '8-Band EQ' },
   { id: 'dynamics', label: 'Dynamics' },
   { id: 'vocal', label: 'Vocal Suite' },
@@ -288,6 +292,51 @@ export function DspEffectsRack({
 
   const grDb = gainReductionDb[track.id] ?? 0;
 
+  const applyMixBlueprint = (suggestions: MixBlueprintSuggestion[]) => {
+    const actionable = suggestions.filter((suggestion) => suggestion.change !== null);
+    if (actionable.length === 0) return;
+
+    const trimSuggestion = actionable.find((suggestion) => suggestion.change?.kind === 'track-trim');
+    if (trimSuggestion?.change?.kind === 'track-trim') {
+      onUpdateTrack(track.id, {
+        volumeDb: Math.max(-48, Math.min(6, track.volumeDb + trimSuggestion.change.gainDb)),
+      });
+    }
+
+    onUpdateTrackFx(track.id, (previous) => {
+      let eqEnabled = previous.eqEnabled;
+      let eqBands = previous.eqBands;
+      let compressor = previous.compressor;
+      let analog = previous.analog;
+
+      for (const suggestion of actionable) {
+        const change = suggestion.change;
+        if (!change) continue;
+
+        if (change.kind === 'eq-band') {
+          eqEnabled = true;
+          eqBands = eqBands.map((band) =>
+            band.id === change.bandId ? { ...band, ...change.patch } : band
+          );
+        } else if (change.kind === 'compressor') {
+          compressor = {
+            ...compressor,
+            enabled: true,
+            thresholdDb: change.thresholdDb,
+            ratio: change.ratio,
+            attackMs: change.attackMs,
+            releaseMs: change.releaseMs,
+          };
+        } else if (change.kind === 'stereo-width') {
+          analog = { ...analog, imagerEnabled: true, stereoWidth: change.width };
+        }
+      }
+
+      return { ...previous, eqEnabled, eqBands, compressor, analog };
+    });
+    setDspStatusMsg(`Applied ${actionable.length} Mix Intelligence suggestion(s). Use Undo to step back through the changes.`);
+  };
+
   return (
     <section className="flex-1 min-h-0 flex flex-col bg-[#0E1014] overflow-hidden">
       <div className="studio-modulebar flex-col items-stretch">
@@ -338,6 +387,15 @@ export function DspEffectsRack({
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto p-5">
+        {activeTab === 'mixIntelligence' && (
+          <MixIntelligenceStudio
+            track={track}
+            clipName={firstClip?.name ?? null}
+            buffer={firstClipBuffer}
+            onApply={applyMixBlueprint}
+          />
+        )}
+
         {activeTab === 'eq' && (
           <div className="max-w-6xl mx-auto space-y-5">
             <div className="flex items-center justify-between">
