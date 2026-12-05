@@ -236,7 +236,7 @@ export function RecordStudioPanel({
     >
       <div className="max-w-7xl mx-auto space-y-5">
         {/* Top Console Status & Primary Transport */}
-        <div className="bg-[#13161D] border border-white/[0.08] rounded p-4 flex flex-wrap lg:flex-nowrap items-center justify-between gap-4">
+        <div className="studio-panel p-4 flex flex-wrap lg:flex-nowrap items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <div
               className={`w-9 h-9 rounded shrink-0 flex items-center justify-center border ${
@@ -276,7 +276,7 @@ export function RecordStudioPanel({
                 </span>
               </div>
               <p className="text-xs text-[#9CA3AF] truncate">
-                24-bit/48 kHz direct-to-timeline capture with pre-roll count-in, auto-punch & latency trim.
+                Direct capture · 24-bit / 48 kHz · timeline linked
               </p>
             </div>
           </div>
