@@ -647,6 +647,12 @@ export function TimelineCanvas({
     setDragState(null);
   };
 
+  const handlePointerCancel = () => {
+    dropTargetTrackRef.current = null;
+    setDropTargetTrackId(null);
+    setDragState(null);
+  };
+
   // Selected Clip Details for Inspector Footer
   let selectedClipInfo: { track: Track; clip: AudioClip } | null = null;
   if (selectedClipId) {
@@ -668,7 +674,7 @@ export function TimelineCanvas({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
+          onPointerCancel={handlePointerCancel}
           style={{ width: canvasWidth, height: totalHeight }}
           className={`block ${
             activeTool === 'split'
