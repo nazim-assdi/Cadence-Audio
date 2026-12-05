@@ -31,7 +31,7 @@ interface TimelineCanvasProps {
   onSeekPlayhead: (timeSec: number) => void;
   onSelectClip: (trackId: string, clipId: string) => void;
   onUpdateClip: (trackId: string, clipId: string, patch: Partial<AudioClip>) => void;
-  onMoveClipToTrack: (sourceTrackId: string, targetTrackId: string, clipId: string) => void;
+  onMoveClipToTrack: (sourceTrackId: string, targetTrackId: string, clipId: string, startTimeSec: number) => void;
   onSplitClip: (trackId: string, clipId: string, splitTimeSec: number) => void;
   onDeleteClip: (trackId: string, clipId: string) => void;
   onDuplicateClip: (trackId: string, clipId: string) => void;
@@ -624,9 +624,23 @@ export function TimelineCanvas({
     }
   };
 
-  const handlePointerUp = () => {
-    if (dragState?.mode === 'move' && dragState.clip && dropTargetTrackRef.current) {
-      onMoveClipToTrack(dragState.trackId, dropTargetTrackRef.current, dragState.clip.id);
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (dragState?.mode === 'move' && dragState.clip) {
+      const dropHit = hitTest(e.clientX, e.clientY);
+      const hitTrackId =
+        dropHit && (dropHit.zone === 'track' || dropHit.zone === 'automation')
+          ? dropHit.track.id
+          : dropTargetTrackRef.current;
+      if (hitTrackId && hitTrackId !== dragState.trackId) {
+        const dx = e.clientX - dragState.startX;
+        const finalStart = snapTimeToGrid(
+          Math.max(0, dragState.origStartSec + dx / zoomPxPerSec),
+          bpm,
+          gridSnap,
+          timeSigNum
+        );
+        onMoveClipToTrack(dragState.trackId, hitTrackId, dragState.clip.id, finalStart);
+      }
     }
     dropTargetTrackRef.current = null;
     setDropTargetTrackId(null);
