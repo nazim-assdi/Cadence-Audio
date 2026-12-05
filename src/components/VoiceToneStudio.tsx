@@ -238,97 +238,123 @@ function formatValue(value: number, unit = ''): string {
   return `${rounded}${unit}`;
 }
 
+const VOICE_TONE_GROUPS = [
+  { id: 'body', title: 'Body & Formant', start: 0, end: 5 },
+  { id: 'width', title: 'Width & Harmonics', start: 5, end: 10 },
+  { id: 'tone', title: 'Tone Control', start: 10, end: 16 },
+  { id: 'finish', title: 'Cleanup & Pitch', start: 16, end: 20 },
+] as const;
+
 export function VoiceToneStudio({ fx, onChange, isPlaying }: VoiceToneStudioProps) {
+  const enabledCount = VOICE_TONE_EFFECTS.filter((effect) =>
+    Boolean(fx[effect.enabledKey] as boolean)
+  ).length;
+
   return (
     <div className="flex-1 min-h-0 overflow-y-auto p-5">
-      <div className="max-w-7xl mx-auto space-y-5">
-        <header className="flex flex-wrap items-start justify-between gap-4">
-          <div className="max-w-3xl">
-            <h2 className="font-display text-base font-semibold text-[#F3F4F6]">
-              Voice Tone Studio · 20 Processors
+      <div className="mx-auto max-w-[1600px] space-y-6">
+        <header className="studio-module-heading">
+          <div className="min-w-0">
+            <span className="studio-eyebrow">VOCAL PROCESSING</span>
+            <h2 className="mt-1 font-display text-lg font-semibold text-[#E8E5D9]">
+              Voice Tone Studio
             </h2>
-            <p className="mt-1 text-xs leading-relaxed text-[#9CA3AF]">
-              Shape a thin voice into a fuller, warmer or more present sound. All controls are per-track and feed the existing real-time FX insert. Start playback to audition changes.
+            <p className="mt-1 text-xs text-[#B8B7AA]">
+              Shape vocal weight, presence and width with 20 track-level processors
             </p>
           </div>
-          <span className="rounded-md border border-white/[0.1] bg-[#0E1014] px-3 py-1.5 text-[10px] font-semibold tracking-wide text-[#B8B7AA]">
-            {isPlaying ? 'PLAYBACK · LIVE ADJUST' : 'READY · PRESS PLAY'}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="studio-metric-chip">{enabledCount} / 20 ACTIVE</span>
+            <span className={`studio-state-chip ${isPlaying ? 'is-live' : ''}`}>
+              <span className="studio-state-dot" />
+              {isPlaying ? 'LIVE' : 'READY'}
+            </span>
+          </div>
         </header>
 
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
-          {VOICE_TONE_EFFECTS.map((effect) => {
-            const enabled = Boolean(fx[effect.enabledKey] as boolean);
-            return (
-              <section
-                key={effect.id}
-                className={`min-w-0 rounded-xl border p-4 space-y-4 transition-colors ${
-                  enabled
-                    ? 'border-[#B8794B]/45 bg-[#363A31]'
-                    : 'border-white/[0.09] bg-[#30342D]'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <h3 className="text-[13px] font-semibold text-[#E8E5D9]">
-                      {effect.title}
-                    </h3>
-                    <p className="mt-1 min-h-[34px] text-[10px] leading-relaxed text-[#A7AA9D]">
-                      {effect.subtitle}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    aria-pressed={enabled}
-                    onClick={() =>
-                      onChange({ [effect.enabledKey]: !enabled } as Partial<AdvancedFxState>)
-                    }
-                    className={`shrink-0 rounded-md border px-2 py-1 text-[9px] font-bold tracking-wide transition-colors ${
-                      enabled
-                        ? 'border-[#B8794B]/60 bg-[#5A4432] text-[#F2C89A]'
-                        : 'border-white/[0.1] bg-[#272B25] text-[#A4A698] hover:text-[#E8E5D9]'
-                    }`}
-                  >
-                    {enabled ? 'ON' : 'BYPASS'}
-                  </button>
+        {VOICE_TONE_GROUPS.map((group, groupIndex) => {
+          const effects = VOICE_TONE_EFFECTS.slice(group.start, group.end);
+          return (
+            <section key={group.id} className="space-y-3">
+              <div className="studio-section-heading">
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="studio-section-index">{String(groupIndex + 1).padStart(2, '0')}</span>
+                  <h3 className="text-xs font-semibold uppercase tracking-[0.12em] text-[#E8E5D9]">
+                    {group.title}
+                  </h3>
                 </div>
-                <div className="space-y-3">
-                  {effect.controls.map((control) => {
-                    const value = Number(fx[control.key] as number);
-                    return (
-                      <label key={control.key} className="block space-y-1.5">
-                        <span className="flex items-center justify-between gap-2 text-[10px] text-[#AEB0A4]">
-                          <span>{control.label}</span>
-                          <span className="font-mono tabular-nums text-[#D5D1C5]">
-                            {formatValue(value, control.unit)}
-                          </span>
-                        </span>
-                        <input
-                          type="range"
-                          min={control.min}
-                          max={control.max}
-                          step={control.step}
-                          value={value}
-                          disabled={!enabled}
-                          onChange={(event) =>
-                            onChange({
-                              [control.key]: Number(event.target.value),
-                            } as Partial<AdvancedFxState>)
-                          }
-                          className="studio-slider w-full disabled:opacity-35"
-                        />
-                      </label>
-                    );
-                  })}
-                </div>
-              </section>
-            );
-          })}
-        </div>
+                <span className="text-[10px] font-medium tracking-[0.1em] text-[#96988C]">
+                  {effects.length} PROCESSORS
+                </span>
+              </div>
 
-        <p className="text-[10px] leading-relaxed text-[#92968A]">
-          Tip: start with Chest & Low Body, then add a little Tube Warmth or Vocal Doubler. Keep Sub-Harmonic Voice and pitch correction subtle; heavy settings can sound unnatural or cause low-frequency overload.
-        </p>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5">
+                {effects.map((effect) => {
+                  const enabled = Boolean(fx[effect.enabledKey] as boolean);
+                  return (
+                    <section
+                      key={effect.id}
+                      title={effect.subtitle}
+                      className={`studio-panel min-w-0 p-3.5 transition-colors ${enabled ? 'is-active' : ''}`}
+                    >
+                      <div className="mb-3 flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="studio-eyebrow text-[9px]">
+                            {String(VOICE_TONE_EFFECTS.indexOf(effect) + 1).padStart(2, '0')} / PROCESSOR
+                          </span>
+                          <h4 className="mt-1 truncate text-[13px] font-semibold text-[#E8E5D9]">
+                            {effect.title.replace(/^\d+ · /, '')}
+                          </h4>
+                        </div>
+                        <button
+                          type="button"
+                          aria-label={`${enabled ? 'Bypass' : 'Enable'} ${effect.title}`}
+                          aria-pressed={enabled}
+                          onClick={() =>
+                            onChange({ [effect.enabledKey]: !enabled } as Partial<AdvancedFxState>)
+                          }
+                          className={`studio-toggle shrink-0 ${enabled ? 'is-on' : ''}`}
+                        >
+                          {enabled ? 'ON' : 'OFF'}
+                        </button>
+                      </div>
+
+                      <div className="space-y-3">
+                        {effect.controls.map((control) => {
+                          const value = Number(fx[control.key] as number);
+                          return (
+                            <label key={control.key} className="block space-y-1.5">
+                              <span className="flex items-center justify-between gap-2 text-[10px] text-[#B8B7AA]">
+                                <span>{control.label}</span>
+                                <span className="font-mono tabular-nums text-[#E8E5D9]">
+                                  {formatValue(value, control.unit)}
+                                </span>
+                              </span>
+                              <input
+                                type="range"
+                                min={control.min}
+                                max={control.max}
+                                step={control.step}
+                                value={value}
+                                disabled={!enabled}
+                                onChange={(event) =>
+                                  onChange({
+                                    [control.key]: Number(event.target.value),
+                                  } as Partial<AdvancedFxState>)
+                                }
+                                className="studio-slider w-full disabled:opacity-35"
+                              />
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  );
+                })}
+              </div>
+            </section>
+          );
+        })}
       </div>
     </div>
   );
