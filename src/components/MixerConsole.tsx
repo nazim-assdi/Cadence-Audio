@@ -31,35 +31,30 @@ export function MixerConsole({
 
   return (
     <section className="flex-1 min-h-0 bg-[#0E1014] flex flex-col overflow-hidden">
-      {/* Sub-navigation bar inside Mixer */}
-      <div className="bg-[#14171F] border-b border-white/[0.08] px-6 py-2.5 flex items-center justify-between gap-4 shrink-0">
-        <div className="flex items-center gap-3">
-          <h1 className="font-display text-sm font-bold text-[#F3F4F6]">
-            Mixing Console, VCA Masters & Broadcast Telemetry
+      <div className="studio-modulebar shrink-0">
+        <div className="min-w-0">
+          <span className="studio-eyebrow">CHANNEL MANAGEMENT</span>
+          <h1 className="mt-1 font-display text-sm font-semibold text-[#E8E5D9]">
+            Mixer Console
           </h1>
         </div>
-        <div className="flex items-center gap-1 bg-[#0E1014] border border-white/[0.08] rounded p-1">
+        <div className="studio-tablist">
+
           <button
             type="button"
             onClick={() => setSubView('console')}
-            className={`px-3 py-1 text-xs font-medium rounded-sm transition-colors ${
-              subView === 'console'
-                ? 'bg-[#222834] text-[#F59E0B]'
-                : 'text-[#9CA3AF] hover:text-[#E6E8EC]'
-            }`}
+            aria-pressed={subView === 'console'}
+            className={`studio-tab ${subView === 'console' ? 'is-selected' : ''}`}
           >
-            Console Strips & VCA
+            Channel Strips
           </button>
           <button
             type="button"
             onClick={() => setSubView('meters')}
-            className={`px-3 py-1 text-xs font-medium rounded-sm transition-colors ${
-              subView === 'meters'
-                ? 'bg-[#222834] text-[#F59E0B]'
-                : 'text-[#9CA3AF] hover:text-[#E6E8EC]'
-            }`}
+            aria-pressed={subView === 'meters'}
+            className={`studio-tab ${subView === 'meters' ? 'is-selected' : ''}`}
           >
-            Broadcast Meters & Bus Matrix
+            Meters & Bus
           </button>
         </div>
       </div>
@@ -85,11 +80,7 @@ export function MixerConsole({
                 <div
                   key={track.id}
                   onClick={() => onSelectTrack(track.id)}
-                  className={`w-[144px] shrink-0 rounded border flex flex-col justify-between p-3 transition-colors ${
-                    isSelected
-                      ? 'bg-[#181C24] border-amber-500/40'
-                      : 'bg-[#13161D] border-white/[0.08]'
-                  }`}
+                  className={`studio-panel w-[156px] shrink-0 flex flex-col justify-between p-3 transition-colors ${isSelected ? 'is-active' : ''}`}
                 >
                   {/* Strip Header */}
                   <div className="space-y-2">
