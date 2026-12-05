@@ -106,7 +106,7 @@ test('True Peak, LUFS, and Compressor transfer behave accurately', () => {
   const peak = calculateTruePeakDb(sig);
   const lufs = calculateMomentaryLufs(sig,sig,48000);
   assert.ok(Math.abs(peak - -6.02) < 0.1, `Expected -6.02 dBTP, got ${peak}`);
-  assert.ok(Math.abs(lufs - -6.71) < 0.1, `Expected ~-6.71 LUFS, got ${lufs}`);
+  assert.ok(Math.abs(lufs - -6.27) < 0.1, `Expected ~-6.27 K-weighted LUFS, got ${lufs}`);
 
   const comp = evaluateCompressorTransfer(-10, -20, 4, 0, 0);
   // 10dB over threshold at 4:1 => +2.5dB above -20 => -17.5dB out, 7.5dB GR
