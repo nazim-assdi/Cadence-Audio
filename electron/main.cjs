@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, session, shell } = require('electron');
 const path = require('node:path');
 
 app.setName('Cadence Audio');
@@ -18,6 +18,7 @@ function createWindow() {
     minWidth: 1080,
     minHeight: 680,
     show: false,
+    frame: false,
     backgroundColor: '#282C25',
     title: 'Cadence Audio',
     icon: getAppIconPath(),
@@ -57,6 +58,40 @@ function createWindow() {
     mainWindow = null;
   });
 }
+
+function getTrustedWindow(event) {
+  const senderUrl = event.senderFrame?.url ?? '';
+  if (!senderUrl.startsWith('file://')) return null;
+  const win = BrowserWindow.fromWebContents(event.sender);
+  return win && !win.isDestroyed() ? win : null;
+}
+
+ipcMain.handle('cadence:window:minimize', (event) => {
+  const win = getTrustedWindow(event);
+  if (!win) return false;
+  win.minimize();
+  return true;
+});
+
+ipcMain.handle('cadence:window:toggle-maximize', (event) => {
+  const win = getTrustedWindow(event);
+  if (!win) return false;
+  if (win.isMaximized()) win.unmaximize();
+  else win.maximize();
+  return win.isMaximized();
+});
+
+ipcMain.handle('cadence:window:is-maximized', (event) => {
+  const win = getTrustedWindow(event);
+  return win ? win.isMaximized() : false;
+});
+
+ipcMain.handle('cadence:window:close', (event) => {
+  const win = getTrustedWindow(event);
+  if (!win) return false;
+  win.close();
+  return true;
+});
 
 app.whenReady().then(() => {
   if (process.platform === 'win32') {
