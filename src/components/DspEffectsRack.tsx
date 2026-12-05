@@ -314,27 +314,27 @@ export function DspEffectsRack({
         let analog = previous.analog;
 
         for (const suggestion of fxSuggestions) {
-        const change = suggestion.change;
-        if (!change) continue;
+          const change = suggestion.change;
+          if (!change) continue;
 
-        if (change.kind === 'eq-band') {
-          eqEnabled = true;
-          eqBands = eqBands.map((band) =>
-            band.id === change.bandId ? { ...band, ...change.patch } : band
-          );
-        } else if (change.kind === 'compressor') {
-          compressor = {
-            ...compressor,
-            enabled: true,
-            thresholdDb: change.thresholdDb,
-            ratio: change.ratio,
-            attackMs: change.attackMs,
-            releaseMs: change.releaseMs,
-          };
-        } else if (change.kind === 'stereo-width') {
-          analog = { ...analog, imagerEnabled: true, stereoWidth: change.width };
+          if (change.kind === 'eq-band') {
+            eqEnabled = true;
+            eqBands = eqBands.map((band) =>
+              band.id === change.bandId ? { ...band, ...change.patch } : band
+            );
+          } else if (change.kind === 'compressor') {
+            compressor = {
+              ...compressor,
+              enabled: true,
+              thresholdDb: change.thresholdDb,
+              ratio: change.ratio,
+              attackMs: change.attackMs,
+              releaseMs: change.releaseMs,
+            };
+          } else if (change.kind === 'stereo-width') {
+            analog = { ...analog, imagerEnabled: true, stereoWidth: change.width };
+          }
         }
-      }
 
         return { ...previous, eqEnabled, eqBands, compressor, analog };
       });
