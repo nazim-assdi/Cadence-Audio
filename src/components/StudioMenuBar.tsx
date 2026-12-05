@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Minus, Square, X } from 'lucide-react';
+import { Copy, Minus, Square, X } from 'lucide-react';
 import type { WorkspaceView } from '../types/daw';
 
 type MenuName = 'File' | 'Edit' | 'View';
