@@ -417,6 +417,33 @@ export default function App() {
     [commitProject]
   );
 
+  const handleMoveClipToTrack = useCallback(
+    (sourceTrackId: string, targetTrackId: string, clipId: string) => {
+      if (sourceTrackId === targetTrackId) return;
+      const current = projectRef.current;
+      const sourceTrack = current.tracks.find((track) => track.id === sourceTrackId);
+      const targetTrack = current.tracks.find((track) => track.id === targetTrackId);
+      const clip = sourceTrack?.clips.find((item) => item.id === clipId);
+      if (!sourceTrack || !targetTrack || !clip) return;
+
+      commitProject((prev) => ({
+        ...prev,
+        tracks: prev.tracks.map((track) => {
+          if (track.id === sourceTrackId) {
+            return { ...track, clips: track.clips.filter((item) => item.id !== clipId) };
+          }
+          if (track.id === targetTrackId) {
+            return { ...track, clips: [...track.clips, clip] };
+          }
+          return track;
+        }),
+      }), 0);
+      setSelectedTrackId(targetTrackId);
+      showNotice(`Moved "${clip.name}" to "${targetTrack.name}".`);
+    },
+    [commitProject, showNotice]
+  );
+
   const handleSplitClip = useCallback(
     (trackId: string, clipId: string, splitTimeSec: number) => {
       commitProject((prev) => {
@@ -1228,6 +1255,7 @@ export default function App() {
                   setSelectedClipId(clipId);
                 }}
                 onUpdateClip={handleUpdateClip}
+                onMoveClipToTrack={handleMoveClipToTrack}
                 onSplitClip={handleSplitClip}
                 onDeleteClip={handleDeleteClip}
                 onDuplicateClip={handleDuplicateClip}
