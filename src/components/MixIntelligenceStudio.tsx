@@ -76,7 +76,7 @@ function ProfileResults({
         </div>
 
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-          <Metric label="True sample peak" value={formatDb(report.peakDbfs)} hint="Sample peak · not oversampled true peak" />
+          <Metric label="Sample peak" value={formatDb(report.peakDbfs)} hint="Sample peak · not oversampled true peak" />
           <Metric label="Average RMS" value={formatDb(report.rmsDbfs)} hint="Signal energy · not LUFS" />
           <Metric label="Crest factor" value={`${report.crestFactorDb.toFixed(1)} dB`} hint="Peak versus average level" />
           <Metric label="Dynamic range" value={`${report.dynamicRangeDb.toFixed(1)} dB`} hint="Short-window RMS spread" />
