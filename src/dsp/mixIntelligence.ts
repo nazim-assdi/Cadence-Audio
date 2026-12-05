@@ -87,8 +87,10 @@ export function analyzeAudioDna(buffer: AudioSignalBuffer): AudioDnaReport {
   let highSq = 0;
   let clippedSamples = 0;
   let analyzedSamples = 0;
-  let lowState = 0;
-  let topState = 0;
+  let lowStateL = 0;
+  let lowStateR = 0;
+  let topStateL = 0;
+  let topStateR = 0;
   let windowSq = 0;
   let windowCount = 0;
   const windowLevelsDb: number[] = [];
@@ -109,18 +111,24 @@ export function analyzeAudioDna(buffer: AudioSignalBuffer): AudioDnaReport {
     sumCross += l * r;
     sumMidSq += mid * mid;
     sumSideSq += side * side;
-    sumMonoSq += mono * mono;
+    const channelEnergy = (l * l + r * r) * 0.5;
+    sumMonoSq += channelEnergy;
 
-    lowState += alphaLow * (mono - lowState);
-    topState += alphaTop * (mono - topState);
-    const low = lowState;
-    const midBand = topState - lowState;
-    const high = mono - topState;
-    lowSq += low * low;
-    midSq += midBand * midBand;
-    highSq += high * high;
+    lowStateL += alphaLow * (l - lowStateL);
+    lowStateR += alphaLow * (r - lowStateR);
+    topStateL += alphaTop * (l - topStateL);
+    topStateR += alphaTop * (r - topStateR);
+    const lowL = lowStateL;
+    const lowR = lowStateR;
+    const midL = topStateL - lowStateL;
+    const midR = topStateR - lowStateR;
+    const highL = l - topStateL;
+    const highR = r - topStateR;
+    lowSq += (lowL * lowL + lowR * lowR) * 0.5;
+    midSq += (midL * midL + midR * midR) * 0.5;
+    highSq += (highL * highL + highR * highR) * 0.5;
 
-    windowSq += mono * mono;
+    windowSq += channelEnergy;
     windowCount += 1;
     analyzedSamples += 1;
     if (windowCount >= windowSize) {
@@ -161,7 +169,9 @@ export function analyzeAudioDna(buffer: AudioSignalBuffer): AudioDnaReport {
     lowSharePercent: (lowSq / totalBandEnergy) * 100,
     midSharePercent: (midSq / totalBandEnergy) * 100,
     highSharePercent: (highSq / totalBandEnergy) * 100,
-    stereoWidthPercent: midRms > 1e-9 ? (sideRms / midRms) * 100 : 0,
+    stereoWidthPercent: midRms > 1e-9
+      ? Math.min(1000, (sideRms / midRms) * 100)
+      : sideRms > 1e-9 ? 1000 : 0,
     phaseCorrelation,
     analyzedSamples,
   };
