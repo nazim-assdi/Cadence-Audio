@@ -79,7 +79,7 @@ const VOICE_TONE_EFFECTS: VoiceToneEffectSpec[] = [
     enabledKey: 'vocalDoublerEnabled',
     controls: [
       { key: 'vocalDoublerMix', label: 'Doubler blend', min: 0, max: 0.7, step: 0.01 },
-      { key: 'vocalDoublerDetuneCents', label: 'Detune', min: 0, max: 24, step: 0.5, unit: ' cents' },
+      { key: 'vocalDoublerDelayMs', label: 'Double delay', min: 8, max: 40, step: 0.5, unit: ' ms' },
     ],
   },
   {
