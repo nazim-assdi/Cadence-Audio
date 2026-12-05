@@ -94,23 +94,22 @@ export function GenerativeStudio({
 
   return (
     <section className="flex-1 min-h-0 flex flex-col bg-[#0E1014] overflow-hidden">
-      <div className="bg-[#14171F] border-b border-white/[0.08] px-6 py-3 flex items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-sm font-bold text-[#F3F4F6]">
-            Generative Foley, Loop, Vocal & Stem Studio
+      <div className="studio-modulebar shrink-0">
+        <div className="min-w-0">
+          <span className="studio-eyebrow">CREATIVE TOOLS</span>
+          <h1 className="mt-1 font-display text-sm font-semibold text-[#E8E5D9]">
+            Generative Studio
           </h1>
-          <p className="text-xs text-[#9CA3AF]">
-            Synthesize royalty-free SFX, BPM-locked loops, MIDI guide vocals, or isolate stems.
+          <p className="mt-1 text-[11px] text-[#B8B7AA]">
+            Audio generation, stem separation and MIDI-based instruments
           </p>
         </div>
 
-        <div className="flex items-center gap-1 bg-[#0E1014] border border-white/[0.08] rounded p-1">
+        <div className="studio-tablist">
           <button
             type="button"
             onClick={() => setSubTab('sfx')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-sm transition-colors ${
-              subTab === 'sfx' ? 'bg-[#222834] text-[#F59E0B]' : 'text-[#9CA3AF] hover:text-[#E6E8EC]'
-            }`}
+            aria-pressed={subTab === 'sfx'} className={`studio-tab ${subTab === 'sfx' ? 'is-selected' : ''}`}
           >
             <Sparkles className="w-3.5 h-3.5" />
             <span>Text-to-SFX & Loops</span>
@@ -118,9 +117,7 @@ export function GenerativeStudio({
           <button
             type="button"
             onClick={() => setSubTab('vocal')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-sm transition-colors ${
-              subTab === 'vocal' ? 'bg-[#222834] text-[#F59E0B]' : 'text-[#9CA3AF] hover:text-[#E6E8EC]'
-            }`}
+            aria-pressed={subTab === 'vocal'} className={`studio-tab ${subTab === 'vocal' ? 'is-selected' : ''}`}
           >
             <Mic2 className="w-3.5 h-3.5" />
             <span>MIDI-to-Vocal Synth</span>
@@ -128,9 +125,7 @@ export function GenerativeStudio({
           <button
             type="button"
             onClick={() => setSubTab('stems')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-sm transition-colors ${
-              subTab === 'stems' ? 'bg-[#222834] text-[#F59E0B]' : 'text-[#9CA3AF] hover:text-[#E6E8EC]'
-            }`}
+            aria-pressed={subTab === 'stems'} className={`studio-tab ${subTab === 'stems' ? 'is-selected' : ''}`}
           >
             <Layers className="w-3.5 h-3.5" />
             <span>Hybrid Stem Engine</span>
@@ -138,9 +133,7 @@ export function GenerativeStudio({
           <button
             type="button"
             onClick={() => setSubTab('sequencer')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-sm transition-colors ${
-              subTab === 'sequencer' ? 'bg-[#222834] text-[#F59E0B]' : 'text-[#9CA3AF] hover:text-[#E6E8EC]'
-            }`}
+            aria-pressed={subTab === 'sequencer'} className={`studio-tab ${subTab === 'sequencer' ? 'is-selected' : ''}`}
           >
             <Music className="w-3.5 h-3.5" />
             <span>Drum Machine & Synth</span>
@@ -150,7 +143,7 @@ export function GenerativeStudio({
 
       {subTab === 'sfx' && (
         <div className="flex-1 overflow-y-auto p-6">
-          <div className="max-w-4xl mx-auto p-6 bg-[#13161D] border border-white/[0.08] rounded space-y-5">
+          <div className="max-w-4xl mx-auto studio-panel p-6 space-y-5">
             <div>
               <h2 className="font-display text-base font-semibold text-[#F3F4F6]">
                 Prompt-Driven Foley, Riser & BPM Loop Generator
@@ -240,7 +233,7 @@ export function GenerativeStudio({
 
       {subTab === 'vocal' && (
         <div className="flex-1 overflow-y-auto p-6">
-          <div className="max-w-4xl mx-auto p-6 bg-[#13161D] border border-white/[0.08] rounded space-y-5">
+          <div className="max-w-4xl mx-auto studio-panel p-6 space-y-5">
             <div>
               <h2 className="font-display text-base font-semibold text-[#F3F4F6]">
                 Licensed MIDI-to-Vocal Guide Synthesizer
