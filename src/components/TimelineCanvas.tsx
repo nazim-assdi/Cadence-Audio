@@ -31,6 +31,7 @@ interface TimelineCanvasProps {
   onSeekPlayhead: (timeSec: number) => void;
   onSelectClip: (trackId: string, clipId: string) => void;
   onUpdateClip: (trackId: string, clipId: string, patch: Partial<AudioClip>) => void;
+  onMoveClipToTrack: (sourceTrackId: string, targetTrackId: string, clipId: string) => void;
   onSplitClip: (trackId: string, clipId: string, splitTimeSec: number) => void;
   onDeleteClip: (trackId: string, clipId: string) => void;
   onDuplicateClip: (trackId: string, clipId: string) => void;
@@ -65,6 +66,7 @@ export function TimelineCanvas({
   onSeekPlayhead,
   onSelectClip,
   onUpdateClip,
+  onMoveClipToTrack,
   onSplitClip,
   onDeleteClip,
   onDuplicateClip,
@@ -75,6 +77,8 @@ export function TimelineCanvas({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const peakCacheRef = useRef<Map<string, PeakCacheEntry>>(new Map());
+  const dropTargetTrackRef = useRef<string | null>(null);
+  const [dropTargetTrackId, setDropTargetTrackId] = useState<string | null>(null);
 
   const [dragState, setDragState] = useState<{
     mode: 'move' | 'trim-start' | 'trim-end' | 'slip' | 'fade-in' | 'fade-out' | 'scrub';
@@ -209,9 +213,16 @@ export function TimelineCanvas({
       const rowH = BASE_TRACK_HEIGHT + (track.showAutomation ? AUTO_LANE_HEIGHT : 0);
       const isSelTrack = track.id === selectedTrackId;
 
-      // Track lane tint
+      // Track lane tint and cross-track clip drop target
       ctx.fillStyle = isSelTrack ? 'rgba(208,154,100,0.075)' : 'transparent';
       ctx.fillRect(0, yCursor, canvasWidth, BASE_TRACK_HEIGHT);
+      if (track.id === dropTargetTrackId) {
+        ctx.fillStyle = 'rgba(208,154,100,0.18)';
+        ctx.fillRect(0, yCursor, canvasWidth, BASE_TRACK_HEIGHT);
+        ctx.strokeStyle = '#D09A64';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(1, yCursor + 1, canvasWidth - 2, BASE_TRACK_HEIGHT - 2);
+      }
 
       // Draw Clips
       const sortedClips = [...track.clips].sort((a, b) => a.startTimeSec - b.startTimeSec);
@@ -427,6 +438,7 @@ export function TimelineCanvas({
     canvasWidth,
     totalHeight,
     totalTimelineSec,
+    dropTargetTrackId,
   ]);
 
   const hitTest = (clientX: number, clientY: number) => {
@@ -469,6 +481,8 @@ export function TimelineCanvas({
     if (hit.zone === 'ruler') {
       const snapped = snapTimeToGrid(hit.timeSec, bpm, gridSnap, timeSigNum);
       onSeekPlayhead(snapped);
+      dropTargetTrackRef.current = null;
+      setDropTargetTrackId(null);
       setDragState({
         mode: 'scrub',
         trackId: selectedTrackId,
@@ -517,6 +531,8 @@ export function TimelineCanvas({
         mode = 'trim-end';
       }
 
+      dropTargetTrackRef.current = null;
+      setDropTargetTrackId(null);
       setDragState({
         mode,
         trackId: hit.track.id,
@@ -536,6 +552,19 @@ export function TimelineCanvas({
     if (!dragState) return;
     const dx = e.clientX - dragState.startX;
     const dt = dx / zoomPxPerSec;
+
+    if (dragState.mode === 'move') {
+      const dropHit = hitTest(e.clientX, e.clientY);
+      const nextTargetTrackId =
+        dropHit && (dropHit.zone === 'track' || dropHit.zone === 'automation')
+          ? dropHit.track.id
+          : null;
+      const validTarget = nextTargetTrackId && nextTargetTrackId !== dragState.trackId
+        ? nextTargetTrackId
+        : null;
+      dropTargetTrackRef.current = validTarget;
+      setDropTargetTrackId((previous) => previous === validTarget ? previous : validTarget);
+    }
 
     if (dragState.mode === 'scrub') {
       const hit = hitTest(e.clientX, 0);
@@ -596,6 +625,11 @@ export function TimelineCanvas({
   };
 
   const handlePointerUp = () => {
+    if (dragState?.mode === 'move' && dragState.clip && dropTargetTrackRef.current) {
+      onMoveClipToTrack(dragState.trackId, dropTargetTrackRef.current, dragState.clip.id);
+    }
+    dropTargetTrackRef.current = null;
+    setDropTargetTrackId(null);
     setDragState(null);
   };
 
@@ -620,6 +654,7 @@ export function TimelineCanvas({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
           style={{ width: canvasWidth, height: totalHeight }}
           className={`block ${
             activeTool === 'split'
