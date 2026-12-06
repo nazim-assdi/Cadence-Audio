@@ -835,6 +835,122 @@ export default function App() {
     setSelectedClipId(clip.id);
     showNotice('Rendered '+file.name+' through '+enabledRack.length+' native insert(s), latency-aligned and added to '+target.name+'.');
   };
+ 
+  const handleRenderMidiInstrument = async (slot:NativePluginSlot):Promise<void> => {
+    const bridge=window.cadenceDesktop;
+    if(!bridge?.nativePluginRequest)throw new Error('Native plugin bridge is unavailable. Use the packaged desktop app.');
+    if(slot.format!=='VST3')throw new Error('MIDI instrument rendering currently requires a VST3 instrument.');
+    const currentProject=projectRef.current;
+    const target=currentProject.tracks.find(track=>track.id===selectedTrackId);
+    if(!target)throw new Error('Select the MIDI instrument track first.');
+    const midiClips=target.midiClips??[];
+    if(!midiClips.some(clip=>clip.notes.length))throw new Error('This MIDI track has no notes to render.');
+
+    const nativeRate=48000;
+    const secondsPerBeat=60/Math.max(20,Math.min(300,currentProject.bpm));
+    let lastNoteEndSec=0;
+    let noteCounter=1;
+    const events:Array<{type:'noteOn'|'noteOff';pitch:number;velocity:number;channel:number;noteId:number;sampleOffset:number}>=[];
+    for(const midiClip of midiClips){
+      for(const note of midiClip.notes){
+        const startSec=(midiClip.startBeat+note.startBeat)*secondsPerBeat;
+        const endSec=startSec+Math.max(.015625,note.durationBeats*secondsPerBeat);
+        if(!Number.isFinite(startSec)||!Number.isFinite(endSec)||startSec<0)continue;
+        const noteId=noteCounter++;
+        const velocity=Math.max(0,Math.min(1,note.velocity>1?note.velocity/127:note.velocity));
+        events.push({type:'noteOn',pitch:Math.max(0,Math.min(127,Math.round(note.pitch))),velocity,channel:0,noteId,sampleOffset:Math.round(startSec*nativeRate)});
+        events.push({type:'noteOff',pitch:Math.max(0,Math.min(127,Math.round(note.pitch))),velocity:0,channel:0,noteId,sampleOffset:Math.round(endSec*nativeRate)});
+        lastNoteEndSec=Math.max(lastNoteEndSec,endSec);
+      }
+    }
+    events.sort((a,b)=>a.sampleOffset-b.sampleOffset||(a.type==='noteOff'?-1:1));
+    if(!events.length)throw new Error('No valid MIDI note events were found.');
+    const frames=Math.max(1,Math.ceil((lastNoteEndSec+.25)*nativeRate));
+    if(frames>nativeRate*60*15)throw new Error('This MIDI arrangement exceeds the 15-minute native instrument render limit.');
+    const automation=buildNativePluginAutomationEvents(slot.automation??{},0,frames/nativeRate,nativeRate);
+    const bridgeSlotId=slot.id;
+    let opened=false;
+    try{
+      const openedInfo=await bridge.nativePluginRequest({
+        command:'open-vst3',instanceId:bridgeSlotId,path:slot.path,classId:slot.classId,
+      });
+      opened=true;
+      if(!openedInfo?.instrument)throw new Error('The selected VST3 module is an audio effect, not a MIDI instrument. Scan and choose an instrument/synth plug-in.');
+      if(slot.componentState||slot.controllerState){
+        await bridge.nativePluginRequest({command:'set-state-vst3',instanceId:bridgeSlotId,
+          componentState:slot.componentState??'',controllerState:slot.controllerState??''});
+      }
+      for(const [id,value] of Object.entries(slot.parameters??{})){
+        await bridge.nativePluginRequest({command:'set-vst3-parameter',instanceId:bridgeSlotId,id:Number(id),value});
+      }
+
+      const left=new Float32Array(frames),right=new Float32Array(frames);
+      const blockSize=48000;
+      for(let offset=0;offset<frames;offset+=blockSize){
+        const end=Math.min(frames,offset+blockSize);
+        const blockEvents=events
+          .filter(event=>event.sampleOffset>=offset&&event.sampleOffset<end)
+          .map(event=>({...event,sampleOffset:event.sampleOffset-offset}));
+        const blockAutomation=automation
+          .filter(point=>point.sampleOffset>=offset&&point.sampleOffset<end)
+          .map(point=>({...point,sampleOffset:point.sampleOffset-offset}));
+        const count=end-offset;
+        const response=await bridge.nativePluginRequest({
+          command:'render-midi-vst3',instanceId:bridgeSlotId,frames:count,bpm:currentProject.bpm,
+          events:blockEvents,automation:blockAutomation,
+        });
+        if(!response||!Array.isArray(response.left)||!Array.isArray(response.right)||
+          response.left.length!==count||response.right.length!==count){
+          throw new Error(slot.name+' returned an invalid MIDI instrument audio block.');
+        }
+        left.set(response.left,offset);right.set(response.right,offset);
+      }
+
+      const latency=Math.max(0,Math.min(nativeRate*2,Number(openedInfo.latencySamples??slot.latencySamples??0)));
+      const rawTail=Number(openedInfo.tailSamples??slot.tailSamples??0);
+      const tailFrames=Number.isFinite(rawTail)&&rawTail>0&&rawTail<nativeRate*20?Math.floor(rawTail):0;
+      const drainFrames=latency+tailFrames;
+      const flushedLeft=new Float32Array(frames+drainFrames);
+      const flushedRight=new Float32Array(frames+drainFrames);
+      flushedLeft.set(left);flushedRight.set(right);
+      for(let offset=0;offset<drainFrames;offset+=blockSize){
+        const count=Math.min(blockSize,drainFrames-offset);
+        const response=await bridge.nativePluginRequest({
+          command:'render-midi-vst3',instanceId:bridgeSlotId,frames:count,bpm:currentProject.bpm,events:[],automation:[],
+        });
+        if(!response||!Array.isArray(response.left)||!Array.isArray(response.right)||
+          response.left.length!==count||response.right.length!==count){
+          throw new Error(slot.name+' returned an invalid instrument tail block.');
+        }
+        flushedLeft.set(response.left,frames+offset);flushedRight.set(response.right,frames+offset);
+      }
+      const aligned=compensatePluginLatency(flushedLeft,flushedRight,latency);
+      const audioContext=audioEngine.ensureInitialized(currentProject);
+      const rendered=audioContext.createBuffer(2,aligned.left.length,nativeRate);
+      rendered.getChannelData(0).set(aligned.left);rendered.getChannelData(1).set(aligned.right);
+      const sourceId='src-native-instrument-'+Date.now();
+      audioEngine.registerSourceBuffer(sourceId,rendered);
+      setSources({...audioEngine.getAllSources()});
+      const clip:AudioClip={
+        id:'clip-native-instrument-'+Date.now(),sourceId,
+        name:slot.name+' - MIDI Render',startTimeSec:0,durationSec:rendered.duration,sourceOffsetSec:0,
+        fadeInSec:0,fadeOutSec:0,fadeInCurve:'linear',fadeOutCurve:'linear',
+        gainDb:0,timeStretchRate:1,pitchShiftSemitones:0,color:target.color,origin:'stem-dsp',
+      };
+      let savedState:{componentState?:string;controllerState?:string}={};
+      try{savedState=await bridge.nativePluginRequest({command:'get-state-vst3',instanceId:bridgeSlotId});}catch{}
+      commitProject(prev=>({...prev,tracks:prev.tracks.map(track=>track.id===target.id?{
+        ...track,
+        nativeInstrument:{...slot,...savedState,latencySamples:latency,tailSamples:tailFrames},
+        clips:[...track.clips,clip],
+      }:track)}));
+      setSelectedClipId(clip.id);
+      showNotice('Rendered '+events.length+' MIDI note events through '+slot.name+' and added the audio clip to '+target.name+'.');
+    }finally{
+      if(opened){try{await bridge.nativePluginRequest({command:'close-vst3',instanceId:bridgeSlotId});}catch{}}
+    }
+  };
+
 
   const handleImportAudioFile = async (file: File) => {
     try {
