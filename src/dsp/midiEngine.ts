@@ -8,10 +8,18 @@ export function createStarterMidiClip(id:string,startBeat=0):MidiClip{
  return {id,name:'MIDI Pattern 01',startBeat:Math.max(0,startBeat),lengthBeats:16,notes};
 }
 
-/** Select the sample zone covering a note; otherwise use the closest root-note zone. */
-export function selectMidiSampleZone(zones:MidiSampleZone[],pitch:number):MidiSampleZone|undefined {
-  if(!zones.length)return undefined;
-  const safe=Math.max(0,Math.min(127,Math.round(pitch)));
-  return zones.find(zone=>safe>=zone.lowNote&&safe<=zone.highNote) ??
-    zones.reduce((best,zone)=>Math.abs(zone.rootNote-safe)<Math.abs(best.rootNote-safe)?zone:best);
+/** Resolve a key/velocity split. Legacy zones without velocity bounds cover the full 1..127 range. */
+export function selectMidiSampleZone(zones:MidiSampleZone[],pitch:number,velocity=1):MidiSampleZone|undefined {
+ if(!zones.length)return undefined;
+ const safePitch=Math.max(0,Math.min(127,Math.round(pitch)));
+ const safeVelocity=Math.max(0,Math.min(1,Number.isFinite(velocity)?velocity:1));
+ const keyMatches=zones.filter(zone=>safePitch>=zone.lowNote&&safePitch<=zone.highNote);
+ const match=keyMatches.find(zone=>safeVelocity>=(zone.lowVelocity??0)&&safeVelocity<=(zone.highVelocity??1));
+ if(match)return match;
+ const candidates=keyMatches.length?keyMatches:zones;
+ return candidates.reduce((best,zone)=>{
+  const score=Math.abs(zone.rootNote-safePitch)+Math.abs(((zone.lowVelocity??0)+(zone.highVelocity??1))/2-safeVelocity)*24;
+  const bestScore=Math.abs(best.rootNote-safePitch)+Math.abs(((best.lowVelocity??0)+(best.highVelocity??1))/2-safeVelocity)*24;
+  return score<bestScore?zone:best;
+ });
 }

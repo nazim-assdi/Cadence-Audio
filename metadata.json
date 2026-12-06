@@ -1,6 +1,0 @@
-{
-  "name": "Cadence Studio",
-  "description": "Studio-grade multi-track Digital Audio Workstation with real-time DSP effects, hybrid stem separation, precision mixing console, and C++ DSP architecture blueprint.",
-  "requestFramePermissions": ["microphone"],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}

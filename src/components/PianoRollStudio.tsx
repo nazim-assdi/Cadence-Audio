@@ -18,7 +18,7 @@ interface Props {
  onUpdateMidiClips:(id:string,clips:MidiClip[])=>void;
  onUpdateInstrument:(id:string,instrument:MidiInstrumentState)=>void;
  onPreviewNote:(id:string,pitch:number)=>void;
- onImportSample:(id:string,file:File,rootNote:number)=>Promise<void>;
+ onImportSample:(id:string,file:File,rootNote:number,lowVelocity:number,highVelocity:number)=>Promise<void>;
 }
 const LOW=36,HIGH=83,ROW=18,KEYS=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
 const WAVES:MidiInstrumentState['waveform'][]=['sine','triangle','sawtooth','square'];
@@ -30,7 +30,7 @@ export function PianoRollStudio({bpm,tracks,selectedTrackId,playheadSec,onSelect
  const clips=track?.midiClips||[];
  const [clipId,setClipId]=useState(''),[noteId,setNoteId]=useState<string|null>(null),[draft,setDraft]=useState<MidiNote[]>([]);
  const [midiAccess,setMidiAccess]=useState<MidiAccessLike|null>(null);
- const [sampleRootNote,setSampleRootNote]=useState(60);
+ const [sampleRootNote,setSampleRootNote]=useState(60),[sampleVelocityLow,setSampleVelocityLow]=useState(1),[sampleVelocityHigh,setSampleVelocityHigh]=useState(127);
  const [midiStatus,setMidiStatus]=useState('MIDI input not connected');
  const [midiRecording,setMidiRecording]=useState(false);
  const [midiNotice,setMidiNotice]=useState<string|null>(null);
@@ -158,7 +158,7 @@ export function PianoRollStudio({bpm,tracks,selectedTrackId,playheadSec,onSelect
  };
  const loadSample=async(file:File)=>{
   if(!track)return;
-  try{await onImportSample(track.id,file,sampleRootNote);setMidiNotice('Added sample zone: '+file.name+' · root '+sampleRootNote);}
+  try{await onImportSample(track.id,file,sampleRootNote,sampleVelocityLow/127,sampleVelocityHigh/127);setMidiNotice('Added velocity-layered sample: '+file.name+' · root '+sampleRootNote+' · velocity '+sampleVelocityLow+'–'+sampleVelocityHigh);}
   catch(error){setMidiNotice(error instanceof Error?error.message:'Could not load this audio sample.');}
  };
 
@@ -198,10 +198,12 @@ export function PianoRollStudio({bpm,tracks,selectedTrackId,playheadSec,onSelect
      <div className="mb-2 rounded-lg border border-white/10 bg-[#2B3028] p-2 text-[10px] text-[#B8B7AA]">
       <span className="font-semibold text-[#E7BD91]">{instrument.sampleZones?.length?'MULTI-ZONE SAMPLER':instrument.sampleSourceId?'SAMPLE INSTRUMENT LOADED':'BUILT-IN SYNTH MODE'}</span>
       <span className="ml-2">{instrument.sampleZones?.length??(instrument.sampleSourceId?1:0)} sample zone(s)</span>
-      {instrument.sampleZones?.map(zone=><label key={zone.id} className="ml-2 inline-flex items-center gap-1 rounded bg-black/20 px-2 py-1"><input type="checkbox" checked={zone.loop} onChange={event=>instrumentPatch({sampleZones:instrument.sampleZones?.map(item=>item.id===zone.id?{...item,loop:event.target.checked}:item)})}/>{zone.name} · {zone.lowNote}-{zone.highNote} (root {zone.rootNote})</label>)}
+      {instrument.sampleZones?.map(zone=><label key={zone.id} className="ml-2 inline-flex items-center gap-1 rounded bg-black/20 px-2 py-1"><input type="checkbox" checked={zone.loop} onChange={event=>instrumentPatch({sampleZones:instrument.sampleZones?.map(item=>item.id===zone.id?{...item,loop:event.target.checked}:item)})}/>{zone.name} · keys {zone.lowNote}-{zone.highNote} · vel {Math.round((zone.lowVelocity??0)*127)}-{Math.round((zone.highVelocity??1)*127)} (root {zone.rootNote})</label>)}
       {instrument.sampleSourceId&&!instrument.sampleZones?.length&&<span className="ml-2">Root note {instrument.sampleRootNote??60}</span>}
       <label className="ml-3 inline-flex items-center gap-1">New zone root <input type="number" min="0" max="127" value={sampleRootNote} onChange={event=>setSampleRootNote(Math.max(0,Math.min(127,Number(event.target.value)||60)))} className="w-14 rounded px-1 py-1"/></label>
-      <span className="ml-3 text-[9px] text-[#96988C]">Set each zone loop using its checkbox.</span>
+      <label className="ml-3 inline-flex items-center gap-1">Velocity min <input type="number" min="1" max="127" value={sampleVelocityLow} onChange={event=>setSampleVelocityLow(Math.max(1,Math.min(sampleVelocityHigh,Number(event.target.value)||1)))} className="w-12 rounded px-1 py-1"/></label>
+      <label className="ml-2 inline-flex items-center gap-1">max <input type="number" min={sampleVelocityLow} max="127" value={sampleVelocityHigh} onChange={event=>setSampleVelocityHigh(Math.max(sampleVelocityLow,Math.min(127,Number(event.target.value)||127)))} className="w-12 rounded px-1 py-1"/></label>
+      <span className="ml-3 text-[9px] text-[#96988C]">Import multiple samples at the same root with different velocity ranges for soft-to-hard layers.</span>
      </div>
      <div className="grid grid-cols-2 gap-3 text-[10px]">
       <label className="space-y-1"><span className="block text-[#96988C]">Oscillator</span><select value={instrument.waveform} onChange={e=>instrumentPatch({waveform:e.target.value as MidiInstrumentState['waveform']})} className="w-full rounded-md px-2 py-2 text-xs">{WAVES.map(w=><option key={w} value={w}>{w}</option>)}</select></label>

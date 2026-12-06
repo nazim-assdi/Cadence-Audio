@@ -13,3 +13,13 @@ test('sample zones resolve by key range and fall back to the nearest root note',
  assert.equal(selectMidiSampleZone(zones,84)?.id,'high');
  assert.equal(selectMidiSampleZone([],60),undefined);
 });
+
+test('velocity layers select the correct sample for the same key range',()=>{
+ const zones=[
+  {id:'soft',name:'Soft',sourceId:'soft.wav',rootNote:60,lowNote:48,highNote:72,lowVelocity:0,highVelocity:.49,loop:false},
+  {id:'hard',name:'Hard',sourceId:'hard.wav',rootNote:60,lowNote:48,highNote:72,lowVelocity:.5,highVelocity:1,loop:false},
+ ];
+ assert.equal(selectMidiSampleZone(zones,60,.2)?.id,'soft');
+ assert.equal(selectMidiSampleZone(zones,60,.9)?.id,'hard');
+ assert.equal(selectMidiSampleZone(zones,60,.5)?.id,'hard');
+});
