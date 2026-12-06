@@ -482,6 +482,24 @@ export interface AutomationKeyframe {
   value: number; // normalized 0..1
 }
 
+export interface NativePluginSlot {
+  id: string;
+  format: 'VST3' | 'AU';
+  name: string;
+  enabled: boolean;
+  path?: string;
+  classId?: string;
+  componentType?: number;
+  subtype?: number;
+  manufacturer?: number;
+  componentState?: string;
+  controllerState?: string;
+  parameters?: Record<string, number>;
+  latencySamples?: number;
+  tailSamples?: number;
+  automation?: Record<string, AutomationKeyframe[]>;
+}
+
 export interface VcaGroup {
   id: string;
   name: string;
@@ -525,6 +543,8 @@ export interface Track {
   /** Native project MIDI clips; preserved as editable note events. */
   midiClips?: MidiClip[];
   instrument?: MidiInstrumentState;
+  /** Native VST3/AU audio-effect insert chain, serialized with the project. */
+  nativePluginRack?: NativePluginSlot[];
   fx: TrackFxState;
   /** Advanced FX parameter automation, stored as normalized 0..1 keyframes keyed by AdvancedFxState field. */
   fxAutomation?: Partial<Record<keyof AdvancedFxState, AutomationKeyframe[]>>;
