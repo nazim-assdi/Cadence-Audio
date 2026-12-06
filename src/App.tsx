@@ -672,7 +672,7 @@ export default function App() {
     commitProject(prev=>({...prev,tracks:prev.tracks.map(t=>t.id===trackId?{...t,instrument}:t)}),250);
   };
 
-  const handleImportMidiSample = async (trackId:string,file:File,rootNote:number,lowVelocity:number,highVelocity:number):Promise<void> => {
+  const handleImportMidiSample = async (trackId:string,file:File,rootNote:number,lowVelocity:number,highVelocity:number,roundRobinGroup?:string,roundRobinOrder=1):Promise<void> => {
     const buffer=await audioEngine.decodeAudioFile(file,projectRef.current);
     const sourceId='src-midi-sample-'+Date.now();
     audioEngine.registerSourceBuffer(sourceId,buffer);
@@ -682,7 +682,7 @@ export default function App() {
       instrument:{
         ...(track.instrument??DEFAULT_MIDI_INSTRUMENT),
         sampleZones:(()=>{
-          const incoming={id:'zone-'+Date.now(),name:file.name,sourceId,rootNote,lowNote:0,highNote:127,lowVelocity,highVelocity,loop:false};
+          const incoming={id:'zone-'+Date.now(),name:file.name,sourceId,rootNote,lowNote:0,highNote:127,lowVelocity,highVelocity,roundRobinGroup:roundRobinGroup?.trim()||undefined,roundRobinOrder:Math.max(1,roundRobinOrder),loop:false};
           const all=[...(track.instrument?.sampleZones??[]),incoming];
           const roots=[...new Set(all.map(zone=>zone.rootNote))].sort((a,b)=>a-b);
           return all.map(zone=>{
