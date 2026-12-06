@@ -303,6 +303,7 @@ json dispatch(Vst3Instance& host, const json& request) {
 }
 
 int main() {
+  PlugProvider::setErrorStream(&std::cerr);
   Vst3Instance host;
   std::string line;
   while (std::getline(std::cin, line)) {
@@ -318,5 +319,8 @@ int main() {
     }
   }
   host.close();
+#ifdef CADENCE_HAS_AUDIO_UNIT
+  cadenceCloseAudioUnit();
+#endif
   return 0;
 }

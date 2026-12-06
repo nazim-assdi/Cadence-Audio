@@ -45,3 +45,15 @@ test('round-robin groups cycle and reset independently for each key/velocity spl
  selector.reset('violin-sustain');
  assert.equal(selector.select(zones,60,.8)?.id,'rr-a');
 });
+
+test('round-robin counters are isolated between separate instruments',()=>{
+ const zones=[
+  {id:'a1',name:'A1',sourceId:'a1.wav',rootNote:60,lowNote:48,highNote:72,lowVelocity:0,highVelocity:1,roundRobinGroup:'piano',roundRobinOrder:1,loop:false},
+  {id:'a2',name:'A2',sourceId:'a2.wav',rootNote:60,lowNote:48,highNote:72,lowVelocity:0,highVelocity:1,roundRobinGroup:'piano',roundRobinOrder:2,loop:false},
+ ];
+ const selector=new MidiSampleRoundRobin();
+ assert.equal(selector.select(zones,60,.8,'track-A')?.id,'a1');
+ assert.equal(selector.select(zones,60,.8,'track-A')?.id,'a2');
+ assert.equal(selector.select(zones,60,.8,'track-B')?.id,'a1');
+ assert.equal(selector.select(zones,60,.8,'track-A')?.id,'a1');
+});
