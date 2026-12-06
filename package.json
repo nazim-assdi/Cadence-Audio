@@ -11,8 +11,9 @@
     "lint": "tsc --noEmit",
     "test": "tsx --test src/dsp/advancedCreativeFx.test.ts src/dsp/advancedMasteringFx.test.ts src/dsp/advancedMasteringFx.final.test.ts src/dsp/realtimeWorklet.test.ts src/dsp/spectralNoiseReduction.test.ts src/dsp/audioTools.test.ts src/dsp/dspAndTimeline.test.ts src/dsp/pureDspPhase3.test.ts src/dsp/recordingUtils.test.ts src/dsp/spatialAndPost.test.ts src/dsp/mixIntelligence.test.ts src/dsp/harmonyArchitect.test.ts src/dsp/bs1770.test.ts src/dsp/midiEngine.test.ts src/dsp/midiFile.test.ts src/dsp/limiterRegression.test.ts && node --check public/cadence-advanced-fx-worklet.js",
     "desktop": "electron .",
-    "dist:win": "node scripts/generate-windows-icon.cjs && electron-builder --win nsis --x64 --publish never",
-    "dist:linux": "electron-builder --linux AppImage deb --x64 --publish never"
+    "dist:win": "npm run build:native && node scripts/generate-windows-icon.cjs && electron-builder --win nsis --x64 --publish never",
+    "dist:linux": "npm run build:native && electron-builder --linux AppImage deb --x64 --publish never",
+    "build:native": "cmake -S native/plugin-host -B native/plugin-host/build -DCMAKE_BUILD_TYPE=Release && cmake --build native/plugin-host/build --config Release --parallel 2"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
@@ -57,6 +58,10 @@
       {
         "from": "build/icon.png",
         "to": "icon.png"
+      },
+      {
+        "from": "native/bin",
+        "to": "native"
       }
     ],
     "asar": true,

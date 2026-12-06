@@ -201,7 +201,7 @@ export function applyHighQualityMasterPass(
   outR.set(limiter.right);
   let peakDb=calculateTruePeakDb(outL,outR);
   if(options.truePeakCeilingDb<0&&peakDb>options.truePeakCeilingDb){
-    const residual= Math.pow(10,(options.truePeakCeilingDb-peakDb-0.03)/20);
+    const residual= Math.pow(10,(options.truePeakCeilingDb-peakDb-0.25)/20);
     for(let i=0;i<len;i++){outL[i]*=residual;outR[i]*=residual;}
     gainDb+=20*Math.log10(residual);
     peakDb=calculateTruePeakDb(outL,outR);

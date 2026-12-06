@@ -1,26 +1,33 @@
-# Native VST3 / Audio Unit hosting — engineering boundary
+# Cadence Audio native plugin hosting
 
-Cadence Audio currently runs its audio graph in Chromium Web Audio. This renderer cannot load native VST3 or Audio Unit binaries, execute plug-in DSP in a native real-time audio callback, or provide the host lifecycle required by either format.
+## Implemented in the native helper
 
-## Required native host work
+Cadence now has a separate C++ helper process that is built against Steinberg's VST3 SDK. Electron starts it only when the Native Plugins workspace is used. Requests use newline-delimited JSON over stdin/stdout; SDK diagnostics are routed to stderr, and the renderer reaches the helper only through a strict Electron IPC command allowlist.
 
-- A separate native audio-host process (not renderer-side dynamic loading).
-- VST3 SDK integration for Windows/Linux and Audio Unit v2/v3 integration on macOS. AU is macOS-only.
-- Audio/MIDI bus negotiation, sample-rate/block-size negotiation, parameter automation, latency compensation, state serialization, preset browsing, editor-window parenting, crash isolation and process restart.
-- Bounded IPC/shared-memory audio transport with an explicit underrun policy; control IPC must never run on the real-time audio thread.
-- Plug-in scan/cache database with architecture, vendor, version and validation status.
-- Automated host validation using licensed test plug-ins and the relevant SDK validator.
+### VST3 on Windows, Linux and macOS
+- Scan standard VST3 module paths and list audio-effect classes with vendor, version, module path and class ID.
+- Load a selected effect in an isolated native helper process, initialize its component/controller, negotiate a stereo 32-bit-float main input/output bus at 48 kHz, and read parameter metadata.
+- Change normalized VST3 parameters.
+- Process imported audio offline in native 512-frame audio blocks and add the rendered result as a new timeline clip.
+- Closing the DAW process tears down the helper process.
 
-## Why this is not marked implemented
+The initial VST3 bridge deliberately supports one main stereo input bus and one main stereo output bus. It rejects unsupported bus layouts instead of pretending they work. The host currently targets audio effects; it does not host VST3 instruments/synths, MIDI event input, sidechains, arbitrary bus layouts or plug-in editor windows. VST3 state chunks, preset browsing, latency-compensated live track inserts and crash recovery/restart UI are not yet implemented.
 
-No native host executable, SDK checkout, plug-in test binaries, macOS runner, or signed plug-in validation corpus is available in this repository's current build environment. A directory scanner or mock plug-in tile would not constitute hosting. The existing modular graph's vst3 node is only a project/UI model, not a running native plug-in instance.
+### Audio Units on macOS
+- Scan installed Audio Unit effects.
+- Instantiate a selected Audio Unit, set a stereo Float32/48 kHz format, enumerate global parameters and set parameter values.
+- Render audio blocks using the native Audio Unit render API and return the offline processed clip.
 
-## Suggested implementation sequence
+The AU implementation is macOS-only and has not been built or run on a physical macOS machine in this session. AUv3 extension workflows, instruments/music-device units, parameter scope selection, editor windows, state/preset handling and live low-latency inserts remain out of scope for this first bridge.
 
-1. Build a C++ host daemon against the Steinberg VST3 SDK; add a macOS-only AU adapter.
-2. Define a versioned JSON control protocol and shared-memory audio ring buffers.
-3. Add Electron main-process supervision and strict renderer IPC allowlists.
-4. Integrate native plug-in instances into track and modular-graph routing with latency compensation.
-5. Run the Steinberg validator plus a licensed third-party plug-in matrix on Windows/macOS/Linux, and publish per-format test results.
+## Build
 
-Until those steps pass, the product must display native VST3/AU hosting as unavailable.
+Run `npm run build:native` from the repository root. The build fetches the Steinberg SDK and nlohmann/json using CMake FetchContent. The resulting helper is placed in `native/bin` and packaged under the app's `resources/native` directory.
+
+The desktop packaging scripts invoke this native build before electron-builder. CI has Windows, Linux and macOS native compile jobs; their results must be checked before describing the native helper as build-verified.
+
+## Deliberate safety and support boundary
+
+The renderer never loads a native binary or gets Node.js access. All native commands pass through the preload bridge, main-process sender validation and a fixed command allowlist. Plug-in scanning is limited to the OS standard paths; user-defined paths and a persistent plug-in scan database have not been added yet.
+
+This is a first native audio-effect host stage, not full parity with a mature DAW plug-in system. In particular, the current workflow is offline render-to-track, not live real-time track insert processing.

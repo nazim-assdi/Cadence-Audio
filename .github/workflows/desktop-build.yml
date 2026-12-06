@@ -10,7 +10,6 @@ on:
       - "scripts/**"
       - "electron/**"
       - "native/**"
-      - "native/**"
       - "package.json"
       - "package-lock.json"
       - "vite.config.ts"
@@ -23,6 +22,7 @@ on:
       - "build/**"
       - "scripts/**"
       - "electron/**"
+      - "native/**"
       - "package.json"
       - "package-lock.json"
       - "vite.config.ts"
@@ -92,3 +92,14 @@ jobs:
             release/*.deb
           if-no-files-found: error
           retention-days: 30
+
+  macos-native:
+    name: macOS VST3 and Audio Unit native host compile
+    runs-on: macos-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Build native VST3 and AU host
+        run: |
+          cmake -S native/plugin-host -B native/plugin-host/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build native/plugin-host/build --config Release --parallel 2

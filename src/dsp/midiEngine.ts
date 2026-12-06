@@ -14,12 +14,47 @@ export function selectMidiSampleZone(zones:MidiSampleZone[],pitch:number,velocit
  const safePitch=Math.max(0,Math.min(127,Math.round(pitch)));
  const safeVelocity=Math.max(0,Math.min(1,Number.isFinite(velocity)?velocity:1));
  const keyMatches=zones.filter(zone=>safePitch>=zone.lowNote&&safePitch<=zone.highNote);
- const match=keyMatches.find(zone=>safeVelocity>=(zone.lowVelocity??0)&&safeVelocity<=(zone.highVelocity??1));
- if(match)return match;
+ const velocityMatches=keyMatches.filter(zone=>safeVelocity>=(zone.lowVelocity??0)&&safeVelocity<=(zone.highVelocity??1));
+ if(velocityMatches.length){
+  return velocityMatches.reduce((best,zone)=>{
+   const width=(zone.highVelocity??1)-(zone.lowVelocity??0);
+   const bestWidth=(best.highVelocity??1)-(best.lowVelocity??0);
+   return width<bestWidth?zone:best;
+  });
+ }
  const candidates=keyMatches.length?keyMatches:zones;
  return candidates.reduce((best,zone)=>{
   const score=Math.abs(zone.rootNote-safePitch)+Math.abs(((zone.lowVelocity??0)+(zone.highVelocity??1))/2-safeVelocity)*24;
   const bestScore=Math.abs(best.rootNote-safePitch)+Math.abs(((best.lowVelocity??0)+(best.highVelocity??1))/2-safeVelocity)*24;
   return score<bestScore?zone:best;
  });
+}
+/** Stateful round-robin selector. Each key/velocity split advances independently. */
+export class MidiSampleRoundRobin {
+ private cursors=new Map<string,number>();
+ select(zones:MidiSampleZone[],pitch:number,velocity=1,scope=''):MidiSampleZone|undefined {
+  const selected=selectMidiSampleZone(zones,pitch,velocity);
+  if(!selected?.roundRobinGroup)return selected;
+  const group=selected.roundRobinGroup;
+  const matching=zones.filter(zone=>zone.roundRobinGroup===group&&pitch>=zone.lowNote&&pitch<=zone.highNote&&
+   velocity>=(zone.lowVelocity??0)&&velocity<=(zone.highVelocity??1))
+   .sort((a,b)=>(a.roundRobinOrder??0)-(b.roundRobinOrder??0)||a.id.localeCompare(b.id));
+  if(matching.length<2)return selected;
+  const key=scope+'|'+group+'|'+selected.lowNote+'-'+selected.highNote+'|'+(selected.lowVelocity??0)+'-'+(selected.highVelocity??1);
+  const cursor=this.cursors.get(key)??0;this.cursors.set(key,cursor+1);
+  return matching[cursor%matching.length];
+ }
+ reset(group?:string){
+  if(!group)this.cursors.clear();
+  else for(const key of this.cursors.keys())if(key.startsWith(group+'|')||key.includes('|'+group+'|'))this.cursors.delete(key);
+ }
+}
+
+/** Parse sample-bank filename note labels such as Piano_C3_soft.wav or Violin_F#4_RR2.wav. */
+export function inferMidiRootNoteFromFilename(filename:string,fallback=60):number {
+ const match=filename.match(/(?:^|[_\s.-])([A-Ga-g])([#b]?)(-?\d{1,2})(?=[_\s.-]|$)/);
+ if(!match)return Math.max(0,Math.min(127,Math.round(fallback)));
+ const notes:Record<string,number>={C:0,D:2,E:4,F:5,G:7,A:9,B:11};
+ const pitch=notes[match[1].toUpperCase()]+(match[2]==='#'?1:match[2]==='b'?-1:0)+12*(Number(match[3])+1);
+ return Math.max(0,Math.min(127,pitch));
 }

@@ -23,3 +23,37 @@ test('velocity layers select the correct sample for the same key range',()=>{
  assert.equal(selectMidiSampleZone(zones,60,.9)?.id,'hard');
  assert.equal(selectMidiSampleZone(zones,60,.5)?.id,'hard');
 });
+
+import {MidiSampleRoundRobin,inferMidiRootNoteFromFilename} from './midiEngine';
+test('sample-bank filename root parser uses the Piano Roll octave convention',()=>{
+ assert.equal(inferMidiRootNoteFromFilename('Violin_C3_soft.wav'),48);
+ assert.equal(inferMidiRootNoteFromFilename('Piano_F#4_RR2.wav'),66);
+ assert.equal(inferMidiRootNoteFromFilename('Cello_Bb2.wav'),46);
+ assert.equal(inferMidiRootNoteFromFilename('unknown.wav',57),57);
+});
+test('round-robin groups cycle and reset independently for each key/velocity split',()=>{
+ const zones=[
+  {id:'rr-a',name:'A',sourceId:'a.wav',rootNote:60,lowNote:48,highNote:72,lowVelocity:0,highVelocity:1,roundRobinGroup:'violin-sustain',roundRobinOrder:1,loop:false},
+  {id:'rr-b',name:'B',sourceId:'b.wav',rootNote:60,lowNote:48,highNote:72,lowVelocity:0,highVelocity:1,roundRobinGroup:'violin-sustain',roundRobinOrder:2,loop:false},
+  {id:'soft',name:'Soft',sourceId:'soft.wav',rootNote:60,lowNote:48,highNote:72,lowVelocity:0,highVelocity:.49,roundRobinGroup:'violin-soft',roundRobinOrder:1,loop:false},
+ ];
+ const selector=new MidiSampleRoundRobin();
+ assert.equal(selector.select(zones,60,.8)?.id,'rr-a');
+ assert.equal(selector.select(zones,60,.8)?.id,'rr-b');
+ assert.equal(selector.select(zones,60,.8)?.id,'rr-a');
+ assert.equal(selector.select(zones,60,.2)?.id,'soft');
+ selector.reset('violin-sustain');
+ assert.equal(selector.select(zones,60,.8)?.id,'rr-a');
+});
+
+test('round-robin counters are isolated between separate instruments',()=>{
+ const zones=[
+  {id:'a1',name:'A1',sourceId:'a1.wav',rootNote:60,lowNote:48,highNote:72,lowVelocity:0,highVelocity:1,roundRobinGroup:'piano',roundRobinOrder:1,loop:false},
+  {id:'a2',name:'A2',sourceId:'a2.wav',rootNote:60,lowNote:48,highNote:72,lowVelocity:0,highVelocity:1,roundRobinGroup:'piano',roundRobinOrder:2,loop:false},
+ ];
+ const selector=new MidiSampleRoundRobin();
+ assert.equal(selector.select(zones,60,.8,'track-A')?.id,'a1');
+ assert.equal(selector.select(zones,60,.8,'track-A')?.id,'a2');
+ assert.equal(selector.select(zones,60,.8,'track-B')?.id,'a1');
+ assert.equal(selector.select(zones,60,.8,'track-A')?.id,'a1');
+});

@@ -41,6 +41,7 @@ import { DspEffectsRack } from './components/DspEffectsRack';
 import { MixerConsole } from './components/MixerConsole';
 import { GenerativeStudio } from './components/GenerativeStudio';
 import { PianoRollStudio } from './components/PianoRollStudio';
+import { NativePluginHostPanel } from './components/NativePluginHostPanel';
 import { createStarterMidiClip, DEFAULT_MIDI_INSTRUMENT } from './dsp/midiEngine';
 import { RecordStudioPanel } from './components/RecordStudioPanel';
 import { StoreAndBlueprintView } from './components/StoreAndBlueprintView';
@@ -672,7 +673,7 @@ export default function App() {
     commitProject(prev=>({...prev,tracks:prev.tracks.map(t=>t.id===trackId?{...t,instrument}:t)}),250);
   };
 
-  const handleImportMidiSample = async (trackId:string,file:File,rootNote:number,lowVelocity:number,highVelocity:number):Promise<void> => {
+  const handleImportMidiSample = async (trackId:string,file:File,rootNote:number,lowVelocity:number,highVelocity:number,roundRobinGroup?:string,roundRobinOrder=1):Promise<void> => {
     const buffer=await audioEngine.decodeAudioFile(file,projectRef.current);
     const sourceId='src-midi-sample-'+Date.now();
     audioEngine.registerSourceBuffer(sourceId,buffer);
@@ -682,7 +683,7 @@ export default function App() {
       instrument:{
         ...(track.instrument??DEFAULT_MIDI_INSTRUMENT),
         sampleZones:(()=>{
-          const incoming={id:'zone-'+Date.now(),name:file.name,sourceId,rootNote,lowNote:0,highNote:127,lowVelocity,highVelocity,loop:false};
+          const incoming={id:'zone-'+Date.now(),name:file.name,sourceId,rootNote,lowNote:0,highNote:127,lowVelocity,highVelocity,roundRobinGroup:roundRobinGroup?.trim()||undefined,roundRobinOrder:Math.max(1,roundRobinOrder),loop:false};
           const all=[...(track.instrument?.sampleZones??[]),incoming];
           const roots=[...new Set(all.map(zone=>zone.rootNote))].sort((a,b)=>a-b);
           return all.map(zone=>{
@@ -695,6 +696,53 @@ export default function App() {
         outputLevel:Math.min(.7,track.instrument?.outputLevel??.7),
       },
     }:track)}));
+  };
+
+  const handleRenderThroughNativePlugin = async (file:File,format:'VST3'|'AU'):Promise<void> => {
+    const bridge=window.cadenceDesktop;
+    if(!bridge?.nativePluginRequest)throw new Error('Native plugin bridge is unavailable. Use the packaged desktop app.');
+    const currentProject=projectRef.current;
+    const source=await audioEngine.decodeAudioFile(file,currentProject);
+    const inputL=source.getChannelData(0);
+    const inputR=source.numberOfChannels>1?source.getChannelData(1):inputL;
+    const outputL=new Float32Array(source.length);
+    const outputR=new Float32Array(source.length);
+    const command=format==='VST3'?'process-vst3':'process-au';
+    const blockSize=48000;
+    for(let offset=0;offset<source.length;offset+=blockSize){
+      const end=Math.min(source.length,offset+blockSize);
+      const response=await bridge.nativePluginRequest({
+        command,
+        left:Array.from(inputL.subarray(offset,end)),
+        right:Array.from(inputR.subarray(offset,end)),
+        samplePosition:offset,
+      });
+      if(!response||!Array.isArray(response.left)||!Array.isArray(response.right)||
+        response.left.length!==end-offset||response.right.length!==end-offset){
+        throw new Error('Native plugin host returned an invalid audio block.');
+      }
+      outputL.set(response.left,offset);
+      outputR.set(response.right,offset);
+    }
+    const context=audioEngine.ensureInitialized(currentProject);
+    const rendered=context.createBuffer(2,source.length,source.sampleRate);
+    rendered.getChannelData(0).set(outputL);
+    rendered.getChannelData(1).set(outputR);
+    const sourceId='src-native-plugin-'+Date.now();
+    audioEngine.registerSourceBuffer(sourceId,rendered);
+    setSources({...audioEngine.getAllSources()});
+    const target=currentProject.tracks.find(item=>item.id===selectedTrackId)||currentProject.tracks[0];
+    if(!target)throw new Error('Create an audio track before rendering through a native plug-in.');
+    const clip:AudioClip={
+      id:'clip-native-plugin-'+Date.now(),sourceId,
+      name:file.name.replace(/\.[^.]+$/,'')+' - '+format+' processed',
+      startTimeSec:playheadSec,durationSec:rendered.duration,sourceOffsetSec:0,
+      fadeInSec:0.01,fadeOutSec:0.03,fadeInCurve:'linear',fadeOutCurve:'linear',
+      gainDb:0,timeStretchRate:1,pitchShiftSemitones:0,color:target.color,origin:'stem-dsp',
+    };
+    commitProject(prev=>({...prev,tracks:prev.tracks.map(item=>item.id===target.id?{...item,clips:[...item.clips,clip]}:item)}));
+    setSelectedClipId(clip.id);
+    showNotice('Rendered '+file.name+' through the native '+format+' host and added a new processed clip.');
   };
 
   const handleImportAudioFile = async (file: File) => {
@@ -1447,6 +1495,12 @@ export default function App() {
             onUpdateInstrument={handleUpdateMidiInstrument}
             onPreviewNote={(trackId,pitch)=>void audioEngine.previewMidiNote(projectRef.current,trackId,pitch)}
             onImportSample={handleImportMidiSample}
+          />
+        )}
+
+        {activeView === 'plugins' && (
+          <NativePluginHostPanel
+            onProcessAudioFile={handleRenderThroughNativePlugin}
           />
         )}
 
