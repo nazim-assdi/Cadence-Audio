@@ -442,6 +442,16 @@ json dispatch(std::map<std::string, std::unique_ptr<Vst3Instance>>& instances,
   const std::string command = request.value("command", "");
   const std::string instanceId = request.value("instanceId", std::string("cadence-default"));
   if (command == "scan-vst3") return {{"plugins", scanner.scan()}};
+#ifdef CADENCE_HAS_AUDIO_UNIT
+  if (command == "scan-au") return {{"plugins", cadenceScanAudioUnits()}};
+  if (command == "open-au") return cadenceOpenAudioUnit(request);
+  if (command == "close-au") { cadenceCloseAudioUnit(); return {{"closed", true}}; }
+  if (command == "get-au-state") return cadenceGetAudioUnitState();
+  if (command == "set-au-state") return cadenceSetAudioUnitState(request);
+  if (command == "set-au-parameter")
+    return cadenceSetAudioUnitParameter(request.at("id").get<uint32_t>(), request.at("value").get<float>());
+  if (command == "process-au") return cadenceProcessAudioUnit(request);
+#endif
   if (command == "open-vst3") {
     auto instance = std::make_unique<Vst3Instance>();
     auto result = instance->open(request.at("path").get<std::string>(), request.value("classId", ""));
@@ -463,16 +473,6 @@ json dispatch(std::map<std::string, std::unique_ptr<Vst3Instance>>& instances,
   if (command == "set-vst3-parameter")
     return host.setParameter(request.at("id").get<ParamID>(), request.at("value").get<double>());
   if (command == "process-vst3") return host.process(request);
-#ifdef CADENCE_HAS_AUDIO_UNIT
-  if (command == "scan-au") return {{"plugins", cadenceScanAudioUnits()}};
-  if (command == "open-au") return cadenceOpenAudioUnit(request);
-  if (command == "close-au") { cadenceCloseAudioUnit(); return {{"closed", true}}; }
-  if (command == "get-au-state") return cadenceGetAudioUnitState();
-  if (command == "set-au-state") return cadenceSetAudioUnitState(request);
-  if (command == "set-au-parameter")
-    return cadenceSetAudioUnitParameter(request.at("id").get<uint32_t>(), request.at("value").get<float>());
-  if (command == "process-au") return cadenceProcessAudioUnit(request);
-#endif
   throw std::runtime_error("Unknown native-host command: " + command);
 }
 

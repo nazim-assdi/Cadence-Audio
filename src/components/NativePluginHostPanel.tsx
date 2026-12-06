@@ -1,6 +1,6 @@
 import {useMemo,useRef,useState} from 'react';
 import {AudioWaveform,ArrowDown,ArrowUp,CheckCircle2,Cpu,RefreshCw,SlidersHorizontal,PlugZap,Unplug,Save,Trash2,Power,Clock3} from 'lucide-react';
-import type {NativePluginSlot,Track} from '../types/daw';
+import type {NativePluginSlot} from '../types/daw';
 
 type PluginFormat='VST3'|'AU';
 type NativePlugin={
@@ -68,7 +68,10 @@ export function NativePluginHostPanel({rack,playheadSec,onRackChange,onProcessAu
    for(const [id,value] of Object.entries(slot.parameters??{})){
     await bridge.nativePluginRequest({command:commandFor(slot,'parameter'),instanceId:slot.id,id:Number(id),value});
    }
-   setActiveId(slot.id);setParameters(result?.parameters||[]);
+   const restoredParameters=(result?.parameters||[]).map((parameter:Parameter)=>({
+    ...parameter,value:slot.parameters?.[String(parameter.id)]??parameter.value,
+   }));
+   setActiveId(slot.id);setParameters(restoredParameters);
    setStatus(slot.name+' loaded. Latency: '+(result?.latencySamples??slot.latencySamples??0)+' samples.');
   }catch(error){setStatus(error instanceof Error?error.message:'Could not load this plug-in.');}
   finally{setBusy(false);}
@@ -89,7 +92,8 @@ export function NativePluginHostPanel({rack,playheadSec,onRackChange,onProcessAu
    const result=await bridge.nativePluginRequest({command:commandFor(slot,'open'),...args});
    let state:{componentState?:string;controllerState?:string}={};
    if(plugin.format==='VST3'){
-    state=await bridge.nativePluginRequest({command:'get-state-vst3',instanceId:id});
+    try{state=await bridge.nativePluginRequest({command:'get-state-vst3',instanceId:id});}
+    catch{state={};}
    }else{
     const auState=await bridge.nativePluginRequest({command:'get-au-state'});
     if(auState?.available&&auState.state)state.componentState=auState.state;
