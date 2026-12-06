@@ -1,9 +1,81 @@
 const { app, BrowserWindow, Menu, ipcMain, session, shell } = require('electron');
 const path = require('node:path');
+const fs = require('node:fs');
+const { spawn } = require('node:child_process');
+const readline = require('node:readline');
 
 app.setName('Cadence Audio');
 
 let mainWindow;
+
+let nativeHostChild = null;
+let nativeHostNextId = 1;
+const nativeHostPending = new Map();
+function nativeHostPath() {
+  const filename = process.platform === 'win32' ? 'cadence-vst3-host.exe' : 'cadence-vst3-host';
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'native', filename)
+    : path.join(__dirname, '..', 'native', 'bin', filename);
+}
+function rejectNativePending(error) {
+  for (const item of nativeHostPending.values()) {
+    clearTimeout(item.timer);
+    item.reject(error);
+  }
+  nativeHostPending.clear();
+}
+function startNativeHost() {
+  if (nativeHostChild && nativeHostChild.exitCode === null) return;
+  const executable = nativeHostPath();
+  if (!fs.existsSync(executable)) {
+    throw new Error('Native plugin host is not built for this platform. Build native/plugin-host first.');
+  }
+  nativeHostChild = spawn(executable, [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+  const child = nativeHostChild;
+  const lines = readline.createInterface({ input: child.stdout });
+  lines.on('line', (line) => {
+    let message;
+    try { message = JSON.parse(line); } catch { return; }
+    const item = nativeHostPending.get(String(message.id));
+    if (!item) return;
+    nativeHostPending.delete(String(message.id));
+    clearTimeout(item.timer);
+    if (message.ok) item.resolve(message.result);
+    else item.reject(new Error(message.error || 'Native plugin host failed.'));
+  });
+  child.on('error', rejectNativePending);
+  child.on('exit', (code, signal) => {
+    if (nativeHostChild === child) nativeHostChild = null;
+    rejectNativePending(new Error('Native plugin host exited (' + (code ?? signal ?? 'unknown') + ').'));
+  });
+}
+function nativeHostRequest(payload) {
+  startNativeHost();
+  const id = nativeHostNextId++;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      nativeHostPending.delete(String(id));
+      reject(new Error('Native plugin host request timed out.'));
+    }, 120000);
+    nativeHostPending.set(String(id), { resolve, reject, timer });
+    try {
+      nativeHostChild.stdin.write(JSON.stringify({ ...payload, id }) + String.fromCharCode(10));
+    } catch (error) {
+      clearTimeout(timer);
+      nativeHostPending.delete(String(id));
+      reject(error);
+    }
+  });
+}
+async function stopNativeHost() {
+  if (!nativeHostChild) return;
+  const child = nativeHostChild;
+  try { await nativeHostRequest({ command: 'close-vst3' }); } catch {}
+  try { await nativeHostRequest({ command: 'close-au' }); } catch {}
+  if (child.exitCode === null) child.kill();
+  nativeHostChild = null;
+}
+
 
 function getAppIconPath() {
   return app.isPackaged
@@ -86,6 +158,21 @@ ipcMain.handle('cadence:window:is-maximized', (event) => {
   return win ? win.isMaximized() : false;
 });
 
+
+ipcMain.handle('cadence:plugins:request', async (event, payload) => {
+  const win = getTrustedWindow(event);
+  if (!win || !payload || typeof payload !== 'object' || typeof payload.command !== 'string') {
+    throw new Error('Untrusted native plugin request.');
+  }
+  const allowed = new Set([
+    'scan-vst3', 'open-vst3', 'close-vst3', 'describe-vst3',
+    'set-vst3-parameter', 'process-vst3',
+    'scan-au', 'open-au', 'close-au', 'set-au-parameter', 'process-au',
+  ]);
+  if (!allowed.has(payload.command)) throw new Error('Unsupported native plugin operation.');
+  return nativeHostRequest(payload);
+});
+
 ipcMain.handle('cadence:window:close', (event) => {
   const win = getTrustedWindow(event);
   if (!win) return false;
@@ -114,6 +201,8 @@ app.whenReady().then(() => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
 });
+
+app.on('before-quit', () => { void stopNativeHost(); });
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
