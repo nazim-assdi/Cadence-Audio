@@ -19,6 +19,7 @@ import { createDefaultTrackFx, createInitialProject, normalizeProjectFx } from '
 import { audioEngine } from './engine/audioEngine';
 import { separateStemsMidSide } from './dsp/midSide';
 import { splitClipAtTime } from './engine/timelineMath';
+import { buildNativePluginAutomationEvents, compensatePluginLatency } from './dsp/nativePluginRack';
 import { scanProjectCopyright } from './dsp/fingerprintScanner';
 import { createProjectArchive, isDawProject, loadProjectArchive } from './dsp/projectArchive';
 import { generateMidiToVocalGuide, generatePromptAudioBuffer } from './engine/generativeAudio';
@@ -745,8 +746,8 @@ export default function App() {
         const inputR=working.numberOfChannels>1?working.getChannelData(1):inputL;
         const outputL=new Float32Array(working.length);
         const outputR=new Float32Array(working.length);
-        const automation=Object.entries(slot.automation??{}).flatMap(([parameterId,points])=>
-          points.map(point=>({id:Number(parameterId),sampleOffset:Math.round(point.timeSec*nativeRate),value:point.value}))
+        const automation=buildNativePluginAutomationEvents(
+          slot.automation??{},playheadSec,working.duration,nativeRate
         );
         const blockSize=48000;
         for(let offset=0;offset<working.length;offset+=blockSize){
@@ -791,17 +792,12 @@ export default function App() {
           combinedR.set(response.right,working.length+offset);
         }
 
-        const alignedLength=working.length+tailFrames;
-        const alignedL=new Float32Array(alignedLength);
-        const alignedR=new Float32Array(alignedLength);
-        for(let i=0;i<alignedLength;i++){
-          const sourceIndex=i+latency;
-          if(sourceIndex<combinedL.length){alignedL[i]=combinedL[sourceIndex];alignedR[i]=combinedR[sourceIndex];}
-        }
+        const aligned=compensatePluginLatency(combinedL,combinedR,latency);
+        const alignedLength=aligned.left.length;
         const context=audioEngine.ensureInitialized(currentProject);
         const rendered=context.createBuffer(2,alignedLength,nativeRate);
-        rendered.getChannelData(0).set(alignedL);
-        rendered.getChannelData(1).set(alignedR);
+        rendered.getChannelData(0).set(aligned.left);
+        rendered.getChannelData(1).set(aligned.right);
 
         let nextSlot=slot;
         if(slot.format==='VST3'){
