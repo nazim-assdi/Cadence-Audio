@@ -201,8 +201,14 @@ public:
   }
 
   json describe() const {
+    const uint32_t latency = processor ? processor->getLatencySamples() : 0;
+    const uint32_t tail = processor ? processor->getTailSamples() : kNoTail;
     json result{
       {"format", "VST3"},
+      {"latencySamples", latency},
+      {"tailSamples", tail},
+      {"tailInfinite", tail == kInfiniteTail},
+      {"tailSeconds", (tail == kInfiniteTail || tail == kNoTail) ? 0.0 : static_cast<double>(tail) / kSampleRate},
       {"path", openedPath},
       {"name", openedName},
       {"sampleRate", kSampleRate},
@@ -250,7 +256,49 @@ public:
     const auto normalized = std::clamp(value, 0.0, 1.0);
     if (controller->setParamNormalized(id, normalized) != kResultOk)
       throw std::runtime_error("Plug-in rejected the parameter value.");
+    pendingParameters[id] = normalized;
     return {{"id", id}, {"value", controller->getParamNormalized(id)}};
+  }
+
+  json getState() {
+    if (!component) throw std::runtime_error("No VST3 plug-in is open.");
+    MemoryStream componentStream;
+    if (component->getState(&componentStream) != kResultOk)
+      throw std::runtime_error("VST3 component did not provide a state stream.");
+    MemoryStream controllerStream;
+    if (controller && controller->getState(&controllerStream) != kResultOk)
+      throw std::runtime_error("VST3 controller did not provide a state stream.");
+    const auto componentSize = static_cast<size_t>(componentStream.getSize());
+    const auto controllerSize = static_cast<size_t>(controllerStream.getSize());
+    return {
+      {"componentState", encodeBase64(componentStream.getData(), componentSize)},
+      {"controllerState", encodeBase64(controllerStream.getData(), controllerSize)},
+      {"latencySamples", processor ? processor->getLatencySamples() : 0},
+      {"tailSamples", processor ? processor->getTailSamples() : kNoTail}
+    };
+  }
+
+  json setState(const json& request) {
+    if (!component) throw std::runtime_error("No VST3 plug-in is open.");
+    auto componentBytes = decodeBase64(request.value("componentState", std::string{}));
+    auto controllerBytes = decodeBase64(request.value("controllerState", std::string{}));
+    if (!componentBytes.empty()) {
+      MemoryStream stream(componentBytes.data(), static_cast<TSize>(componentBytes.size()));
+      if (component->setState(&stream) != kResultOk)
+        throw std::runtime_error("VST3 component state restore failed.");
+      if (controller) {
+        MemoryStream controllerStream(componentBytes.data(), static_cast<TSize>(componentBytes.size()));
+        if (controller->setComponentState(&controllerStream) != kResultOk)
+          throw std::runtime_error("VST3 controller could not synchronize component state.");
+      }
+    }
+    if (controller && !controllerBytes.empty()) {
+      MemoryStream stream(controllerBytes.data(), static_cast<TSize>(controllerBytes.size()));
+      if (controller->setState(&stream) != kResultOk)
+        throw std::runtime_error("VST3 controller state restore failed.");
+    }
+    pendingParameters.clear();
+    return describe();
   }
 
   json process(const json& request) {
@@ -260,6 +308,10 @@ public:
     if (!leftJson.is_array() || !rightJson.is_array() || leftJson.size() != rightJson.size())
       throw std::runtime_error("Stereo input arrays must have equal lengths.");
     const size_t frames = leftJson.size();
+    if (request.value("bypass", false)) {
+      samplePosition += static_cast<int64>(frames);
+      return {{"left", leftJson}, {"right", rightJson}, {"frames", frames}, {"bypassed", true}};
+    }
     if (frames == 0 || frames > static_cast<size_t>(kSampleRate))
       throw std::runtime_error("A native render request must contain 1..48000 frames (one second max).");
     if (processData.numInputs < 1 || processData.numOutputs < 1)
@@ -281,6 +333,28 @@ public:
         processData.setChannelBuffer(kInput, 0, ch, silence.data());
 
       processData.numSamples = static_cast<int32>(count);
+      for (const auto& parameter : pendingParameters) {
+        int32 queueIndex = -1;
+        auto* queue = inputChanges.addParameterData(parameter.first, queueIndex);
+        if (queue) {
+          int32 pointIndex = 0;
+          queue->addPoint(0, parameter.second, pointIndex);
+        }
+      }
+      const auto automation = request.value("automation", json::array());
+      for (const auto& point : automation) {
+        const auto absoluteOffset = point.value("sampleOffset", static_cast<int64_t>(-1));
+        if (absoluteOffset < static_cast<int64_t>(offset) ||
+            absoluteOffset >= static_cast<int64_t>(offset + count)) continue;
+        const auto parameterId = point.at("id").get<ParamID>();
+        int32 queueIndex = -1;
+        auto* queue = inputChanges.addParameterData(parameterId, queueIndex);
+        if (queue) {
+          int32 pointIndex = 0;
+          const auto value = std::clamp(point.at("value").get<double>(), 0.0, 1.0);
+          queue->addPoint(static_cast<int32>(absoluteOffset - static_cast<int64_t>(offset)), value, pointIndex);
+        }
+      }
       processData.inputs[0].silenceFlags = 0;
       processData.outputs[0].silenceFlags = 0;
       processContext.continousTimeSamples = samplePosition;
@@ -302,7 +376,12 @@ public:
       inputChanges.clearQueue();
       outputChanges.clearQueue();
     }
-    return {{"left", outputLeft}, {"right", outputRight}, {"frames", frames}};
+    pendingParameters.clear();
+    return {
+      {"left", outputLeft}, {"right", outputRight}, {"frames", frames},
+      {"latencySamples", processor->getLatencySamples()},
+      {"tailSamples", processor->getTailSamples()}
+    };
   }
 private:
   static constexpr int32 kMaxBlock = 512;
@@ -316,6 +395,7 @@ private:
   HostProcessData processData;
   EventList events;
   ParameterChanges inputChanges, outputChanges;
+  std::unordered_map<ParamID, ParamValue> pendingParameters;
   ProcessContext processContext{};
   std::string openedPath, openedName;
 };
