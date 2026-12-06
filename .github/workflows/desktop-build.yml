@@ -1,6 +1,20 @@
 name: Build Cadence Audio Desktop Installers
 
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "public/**"
+      - "build/**"
+      - "scripts/**"
+      - "electron/**"
+      - "native/**"
+      - "native/**"
+      - "package.json"
+      - "package-lock.json"
+      - "vite.config.ts"
+      - ".github/workflows/desktop-build.yml"
   push:
     branches: [main]
     paths:
