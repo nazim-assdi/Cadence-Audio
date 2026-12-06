@@ -74,6 +74,10 @@ export function PianoRollStudio({bpm,tracks,selectedTrackId,playheadSec,onSelect
  const pointerUp=(e:ReactPointerEvent<HTMLDivElement>)=>{const d=drag.current;if(!d||d.pointerId!==e.pointerId)return;drag.current=null;updateNotes(draftRef.current);};
  const selected=draft.find(n=>n.id===noteId)||null;
  const instrumentPatch=(patch:Partial<MidiInstrumentState>)=>{if(track)onUpdateInstrument(track.id,{...instrument,...patch});};
+ const patchSampleZone=(zoneId:string,patch:Partial<NonNullable<MidiInstrumentState['sampleZones']>[number]>)=>{
+  if(!instrument.sampleZones)return;
+  instrumentPatch({sampleZones:instrument.sampleZones.map(zone=>zone.id===zoneId?{...zone,...patch}:zone)});
+ };
 
  const connectMidi=async()=>{
   const api=(navigator as Navigator&{requestMIDIAccess?:()=>Promise<MidiAccessLike>}).requestMIDIAccess;
@@ -204,7 +208,20 @@ export function PianoRollStudio({bpm,tracks,selectedTrackId,playheadSec,onSelect
      <div className="mb-2 rounded-lg border border-white/10 bg-[#2B3028] p-2 text-[10px] text-[#B8B7AA]">
       <span className="font-semibold text-[#E7BD91]">{instrument.sampleZones?.length?'MULTI-ZONE SAMPLER':instrument.sampleSourceId?'SAMPLE INSTRUMENT LOADED':'BUILT-IN SYNTH MODE'}</span>
       <span className="ml-2">{instrument.sampleZones?.length??(instrument.sampleSourceId?1:0)} sample zone(s)</span>
-      {instrument.sampleZones?.map(zone=><label key={zone.id} className="ml-2 inline-flex items-center gap-1 rounded bg-black/20 px-2 py-1"><input type="checkbox" checked={zone.loop} onChange={event=>instrumentPatch({sampleZones:instrument.sampleZones?.map(item=>item.id===zone.id?{...item,loop:event.target.checked}:item)})}/>{zone.name} · keys {zone.lowNote}-{zone.highNote} · vel {Math.round((zone.lowVelocity??0)*127)}-{Math.round((zone.highVelocity??1)*127)} (root {zone.rootNote}){zone.roundRobinGroup?' · RR '+zone.roundRobinGroup+' #'+(zone.roundRobinOrder??1):''}</label>)}
+      {instrument.sampleZones?.map(zone=><div key={zone.id} className="mt-2 rounded-lg border border-white/[0.07] bg-black/15 p-2">
+       <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="max-w-56 truncate text-[10px] font-semibold text-[#E7BD91]">{zone.name}</span>
+        <span className="text-[9px] text-[#A5A89B]">Root {noteName(zone.rootNote)} · key range {zone.lowNote}–{zone.highNote}</span>
+        <label className="inline-flex items-center gap-1 text-[9px]"><input type="checkbox" checked={zone.loop} onChange={event=>patchSampleZone(zone.id,{loop:event.target.checked})}/>Loop</label>
+        <button type="button" title="Remove sample zone" onClick={()=>instrumentPatch({sampleZones:instrument.sampleZones?.filter(item=>item.id!==zone.id)})} className="rounded p-1 text-rose-300 hover:bg-rose-400/10"><Trash2 className="h-3 w-3"/></button>
+       </div>
+       <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <label className="text-[9px] text-[#96988C]">Velocity min<input type="number" min="1" max={Math.round((zone.highVelocity??1)*127)} value={Math.round((zone.lowVelocity??0)*127)} onChange={event=>patchSampleZone(zone.id,{lowVelocity:Math.max(0,Math.min(zone.highVelocity??1,Number(event.target.value)/127))})} className="mt-1 w-full rounded bg-[#252922] px-2 py-1 text-[10px] text-[#E8E5D9]"/></label>
+        <label className="text-[9px] text-[#96988C]">Velocity max<input type="number" min={Math.round((zone.lowVelocity??0)*127)} max="127" value={Math.round((zone.highVelocity??1)*127)} onChange={event=>patchSampleZone(zone.id,{highVelocity:Math.max(zone.lowVelocity??0,Math.min(1,Number(event.target.value)/127))})} className="mt-1 w-full rounded bg-[#252922] px-2 py-1 text-[10px] text-[#E8E5D9]"/></label>
+        <label className="text-[9px] text-[#96988C]">Round-robin group<input type="text" maxLength={32} value={zone.roundRobinGroup??''} placeholder="none" onChange={event=>patchSampleZone(zone.id,{roundRobinGroup:event.target.value.trim()||undefined})} className="mt-1 w-full rounded bg-[#252922] px-2 py-1 text-[10px] text-[#E8E5D9]"/></label>
+        <label className="text-[9px] text-[#96988C]">RR order<input type="number" min="1" max="128" value={zone.roundRobinOrder??1} onChange={event=>patchSampleZone(zone.id,{roundRobinOrder:Math.max(1,Math.min(128,Number(event.target.value)||1))})} className="mt-1 w-full rounded bg-[#252922] px-2 py-1 text-[10px] text-[#E8E5D9]"/></label>
+       </div>
+      </div>)}
       {instrument.sampleSourceId&&!instrument.sampleZones?.length&&<span className="ml-2">Root note {instrument.sampleRootNote??60}</span>}
       <label className="ml-3 inline-flex items-center gap-1">New zone root <input type="number" min="0" max="127" value={sampleRootNote} onChange={event=>setSampleRootNote(Math.max(0,Math.min(127,Number(event.target.value)||60)))} className="w-14 rounded px-1 py-1"/></label>
       <label className="ml-3 inline-flex items-center gap-1">Velocity min <input type="number" min="1" max="127" value={sampleVelocityLow} onChange={event=>setSampleVelocityLow(Math.max(1,Math.min(sampleVelocityHigh,Number(event.target.value)||1)))} className="w-12 rounded px-1 py-1"/></label>
