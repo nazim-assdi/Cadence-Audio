@@ -2,11 +2,15 @@
 #include <cstdint>
 #include <iostream>
 #include <memory>
+#include <map>
+#include <unordered_map>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include <nlohmann/json.hpp>
 
+#include "public.sdk/source/common/memorystream.h"
 #include "public.sdk/source/vst/hosting/hostclasses.h"
 #include "public.sdk/source/vst/hosting/module.h"
 #include "public.sdk/source/vst/hosting/plugprovider.h"
@@ -27,6 +31,42 @@ using json = nlohmann::json;
 using namespace Steinberg;
 using namespace Steinberg::Vst;
 
+namespace {
+const char* kBase64Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+std::string encodeBase64(const char* data, size_t length) {
+  std::string output;
+  output.reserve(((length + 2) / 3) * 4);
+  for (size_t i = 0; i < length; i += 3) {
+    const uint32_t a = static_cast<unsigned char>(data[i]);
+    const uint32_t b = i + 1 < length ? static_cast<unsigned char>(data[i + 1]) : 0;
+    const uint32_t d = i + 2 < length ? static_cast<unsigned char>(data[i + 2]) : 0;
+    const uint32_t block = (a << 16) | (b << 8) | d;
+    output.push_back(kBase64Alphabet[(block >> 18) & 63]);
+    output.push_back(kBase64Alphabet[(block >> 12) & 63]);
+    output.push_back(i + 1 < length ? kBase64Alphabet[(block >> 6) & 63] : '=');
+    output.push_back(i + 2 < length ? kBase64Alphabet[block & 63] : '=');
+  }
+  return output;
+}
+std::vector<char> decodeBase64(const std::string& text) {
+  static const std::string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::vector<char> output;
+  uint32_t buffer = 0;
+  int bits = -8;
+  for (unsigned char ch : text) {
+    if (ch == '=') break;
+    const auto position = alphabet.find(static_cast<char>(ch));
+    if (position == std::string::npos) continue;
+    buffer = (buffer << 6) | static_cast<uint32_t>(position);
+    bits += 6;
+    if (bits >= 0) {
+      output.push_back(static_cast<char>((buffer >> bits) & 0xff));
+      bits -= 8;
+    }
+  }
+  return output;
+}
+}
 namespace {
 FUnknown* gHostContext = new HostApplication();
 
