@@ -708,7 +708,7 @@ export default function App() {
     const outputL=new Float32Array(source.length);
     const outputR=new Float32Array(source.length);
     const command=format==='VST3'?'process-vst3':'process-au';
-    const blockSize=512;
+    const blockSize=48000;
     for(let offset=0;offset<source.length;offset+=blockSize){
       const end=Math.min(source.length,offset+blockSize);
       const response=await bridge.nativePluginRequest({

@@ -9,6 +9,7 @@ on:
       - "build/**"
       - "scripts/**"
       - "electron/**"
+      - "native/**"
       - "package.json"
       - "package-lock.json"
       - "vite.config.ts"
@@ -35,6 +36,8 @@ jobs:
           node-version: 24
       - name: Install dependencies
         run: npm install --no-audit --no-fund
+      - name: Build native VST3 / Audio Unit host
+        run: npm run build:native
       - name: Run DSP and timeline tests
         run: npm test
       - name: Type-check TypeScript
@@ -67,6 +70,8 @@ jobs:
         run: npm test
       - name: Build renderer
         run: npm run build
+      - name: Build native VST3 host
+        run: npm run build:native
       - name: Package Linux installers
         run: npm run dist:linux
       - name: Upload Linux installers
@@ -78,3 +83,14 @@ jobs:
             release/*.deb
           if-no-files-found: error
           retention-days: 30
+
+  macos-native:
+    name: macOS VST3 and Audio Unit native host compile
+    runs-on: macos-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Build native VST3 and AU host
+        run: |
+          cmake -S native/plugin-host -B native/plugin-host/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build native/plugin-host/build --config Release --parallel 2
