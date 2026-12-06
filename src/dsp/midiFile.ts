@@ -1,4 +1,4 @@
-import type { MidiClip, MidiNote } from '../types/daw';
+import type { MidiClip, MidiNote, MidiControllerEvent } from '../types/daw';
 
 export interface MidiFileImportResult { clips: MidiClip[]; tempoBpm: number | null; }
 
@@ -27,7 +27,7 @@ function chunkBytes(id: string, payload: number[]): number[] {
     (n>>>24)&255,(n>>>16)&255,(n>>>8)&255,n&255,...payload];
 }
 
-/** Reads SMF format 0/1, PPQN timing, channel note events and tempo meta events. */
+/** Reads SMF format 0/1, PPQN timing, note/controller events and tempo meta events. */
 export function parseStandardMidiFile(data: ArrayBuffer): MidiFileImportResult {
   const bytes = new Uint8Array(data);
   const view = new DataView(data);
@@ -52,6 +52,7 @@ export function parseStandardMidiFile(data: ArrayBuffer): MidiFileImportResult {
     const state={offset:start};
     const pending=new Map<string,Array<{tick:number;velocity:number}>>();
     const notes:MidiNote[]=[];
+    const controllerEvents:MidiControllerEvent[]=[];
     let tick=0,statusRunning=0,trackName='MIDI Track '+(trackIndex+1);
     while(state.offset<end) {
       tick+=readVlq(bytes,state,end);
@@ -72,33 +73,55 @@ export function parseStandardMidiFile(data: ArrayBuffer): MidiFileImportResult {
       if(command<0x80||command>0xe0)throw new Error('Unsupported MIDI event status byte.');
       const n=command===0xc0||command===0xd0?1:2;
       if(state.offset+n>end)throw new Error('Truncated MIDI channel event.');
-      const pitch=bytes[state.offset++],velocity=n===2?bytes[state.offset++]:0;
-      const on=command===0x90&&velocity>0,off=command===0x80||(command===0x90&&velocity===0);
-      if(!on&&!off)continue;
-      const key=channel+':'+pitch,queue=pending.get(key)||[];
-      if(on){queue.push({tick,velocity:velocity/127});pending.set(key,queue);}
-      else if(queue.length){
-        const started=queue.pop()!;
-        notes.push({id:'import-'+trackIndex+'-'+(notes.length+1),pitch,startBeat:started.tick/ppqn,
-          durationBeats:Math.max(.0625,(tick-started.tick)/ppqn),velocity:started.velocity});
-        if(queue.length===0)pending.delete(key);
+      const data1=bytes[state.offset++];
+      const data2=n===2?bytes[state.offset++]:0;
+      const beat=tick/ppqn;
+      const appendController=(event:Omit<MidiControllerEvent,'id'>)=>{
+        controllerEvents.push({id:'midi-ctrl-'+trackIndex+'-'+(controllerEvents.length+1),...event});
+      };
+      const on=command===0x90&&data2>0,off=command===0x80||(command===0x90&&data2===0);
+      if(on||off){
+        const key=channel+':'+data1,queue=pending.get(key)||[];
+        if(on){queue.push({tick,velocity:data2/127});pending.set(key,queue);}
+        else if(queue.length){
+          const started=queue.pop()!;
+          notes.push({id:'import-'+trackIndex+'-'+(notes.length+1),pitch:data1,startBeat:started.tick/ppqn,
+            durationBeats:Math.max(.0625,(tick-started.tick)/ppqn),velocity:started.velocity});
+          if(queue.length===0)pending.delete(key);
+        }
+        continue;
+      }
+      if(command===0xb0){
+        appendController({type:'controlChange',startBeat:beat,channel,controller:data1,value:data2/127});
+      }else if(command===0xe0){
+        appendController({type:'pitchBend',startBeat:beat,channel,value:((data2<<7)|data1)/16383});
+      }else if(command===0xd0){
+        appendController({type:'channelPressure',startBeat:beat,channel,value:data1/127});
+      }else if(command===0xa0){
+        appendController({type:'polyPressure',startBeat:beat,channel,pitch:data1,value:data2/127});
+      }else if(command===0xc0){
+        appendController({type:'programChange',startBeat:beat,channel,value:data1/127});
       }
     }
     for(const [key,queue] of pending)for(const started of queue){
       const pitch=Number(key.split(':')[1]);
       notes.push({id:'import-'+trackIndex+'-'+(notes.length+1),pitch,startBeat:started.tick/ppqn,durationBeats:1,velocity:started.velocity});
     }
-    if(notes.length){
-      const maxEnd=Math.max(...notes.map(n=>n.startBeat+n.durationBeats));
-      clips.push({id:'midi-import-'+trackIndex+'-'+Date.now(),name:trackName,startBeat:0,lengthBeats:Math.max(4,Math.ceil(maxEnd/4)*4),
-        notes:notes.sort((a,b)=>a.startBeat-b.startBeat||a.pitch-b.pitch)});
+    if(notes.length||controllerEvents.length){
+      const maxNoteEnd=notes.length?Math.max(...notes.map(n=>n.startBeat+n.durationBeats)):0;
+      const maxControllerBeat=controllerEvents.length?Math.max(...controllerEvents.map(event=>event.startBeat)):0;
+      const maxEnd=Math.max(maxNoteEnd,maxControllerBeat);
+      clips.push({id:'midi-import-'+trackIndex+'-'+Date.now(),name:trackName,startBeat:0,
+        lengthBeats:Math.max(4,Math.ceil(maxEnd/4)*4),
+        notes:notes.sort((a,b)=>a.startBeat-b.startBeat||a.pitch-b.pitch),
+        controllerEvents:controllerEvents.sort((a,b)=>a.startBeat-b.startBeat)});
     }
   }
   if(!clips.length)throw new Error('No playable note events were found in this MIDI file.');
   return {clips,tempoBpm};
 }
 
-/** Writes a Standard MIDI format-0 file with tempo, name, and paired note events. */
+/** Writes a Standard MIDI format-0 file with tempo, note and controller events. */
 export function createStandardMidiFile(clip:MidiClip,bpm:number,trackName='Cadence MIDI'):Uint8Array {
   const ppqn=480,safeBpm=Math.max(20,Math.min(300,Number.isFinite(bpm)?bpm:120));
   const micros=Math.round(60000000/safeBpm);
@@ -114,6 +137,25 @@ export function createStandardMidiFile(clip:MidiClip,bpm:number,trackName='Caden
     const end=Math.max(start+1,Math.round((note.startBeat+note.durationBeats)*ppqn));
     events.push({tick:start,priority:1,bytes:[0x90,pitch,velocity]});
     events.push({tick:end,priority:0,bytes:[0x80,pitch,0]});
+  }
+  for(const event of clip.controllerEvents??[]){
+    const channel=Math.max(0,Math.min(15,Math.round(event.channel)));
+    const tick=Math.max(0,Math.round(event.startBeat*ppqn));
+    const value=Math.max(0,Math.min(127,Math.round(event.value*127)));
+    if(event.type==='controlChange'){
+      const controller=Math.max(0,Math.min(127,Math.round(event.controller??0)));
+      events.push({tick,priority:-.5,bytes:[0xb0|channel,controller,value]});
+    }else if(event.type==='pitchBend'){
+      const raw=Math.max(0,Math.min(16383,Math.round(event.value*16383)));
+      events.push({tick,priority:-.5,bytes:[0xe0|channel,raw&0x7f,(raw>>7)&0x7f]});
+    }else if(event.type==='channelPressure'){
+      events.push({tick,priority:-.5,bytes:[0xd0|channel,value]});
+    }else if(event.type==='polyPressure'){
+      const pitch=Math.max(0,Math.min(127,Math.round(event.pitch??60)));
+      events.push({tick,priority:-.5,bytes:[0xa0|channel,pitch,value]});
+    }else if(event.type==='programChange'){
+      events.push({tick,priority:-.5,bytes:[0xc0|channel,value]});
+    }
   }
   events.sort((a,b)=>a.tick-b.tick||a.priority-b.priority);
   const trackData:number[]=[];let previous=0;
