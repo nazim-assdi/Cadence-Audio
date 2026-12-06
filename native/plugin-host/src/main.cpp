@@ -19,6 +19,7 @@
 #include "public.sdk/source/vst/hosting/parameterchanges.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
+#include "pluginterfaces/vst/ivstmidicontrollers.h"
 #include "pluginterfaces/vst/ivstcomponent.h"
 #include "pluginterfaces/vst/vstspeaker.h"
 #include "public.sdk/source/vst/utility/stringconvert.h"
@@ -136,6 +137,7 @@ public:
 
     component = provider->getComponentPtr();
     controller = provider->getControllerPtr();
+    midiMapping = FUnknownPtr<IMidiMapping>(controller);
     processor = FUnknownPtr<IAudioProcessor>(component);
     if (!component || !processor) throw std::runtime_error("Plug-in does not expose IAudioProcessor.");
 
@@ -304,6 +306,28 @@ public:
         const auto channel = static_cast<int16>(std::clamp(midi.value("channel", 0), 0, 15));
         const auto velocity = static_cast<float>(std::clamp(midi.value("velocity", 1.0), 0.0, 1.0));
         const auto noteId = midi.value("noteId", static_cast<int32>(pitch));
+        if (eventType == "controlChange" || eventType == "pitchBend" ||
+            eventType == "channelPressure" || eventType == "polyPressure" ||
+            eventType == "programChange") {
+          CtrlNumber controllerNumber = kCtrlModWheel;
+          if (eventType == "controlChange")
+            controllerNumber = static_cast<CtrlNumber>(std::clamp(midi.value("controller", 1), 0, 127));
+          else if (eventType == "pitchBend") controllerNumber = kPitchBend;
+          else if (eventType == "channelPressure") controllerNumber = kAfterTouch;
+          else if (eventType == "polyPressure") controllerNumber = kCtrlPolyPressure;
+          else if (eventType == "programChange") controllerNumber = kCtrlProgramChange;
+          ParamID mappedParameter = 0;
+          if (midiMapping && midiMapping->getMidiControllerAssignment(0, channel, controllerNumber, mappedParameter) == kResultTrue) {
+            int32 queueIndex = -1;
+            auto* queue = inputChanges.addParameterData(mappedParameter, queueIndex);
+            if (queue) {
+              int32 pointIndex = 0;
+              const auto normalized = static_cast<ParamValue>(std::clamp(midi.value("value", static_cast<double>(velocity)), 0.0, 1.0));
+              queue->addPoint(event.sampleOffset, normalized, pointIndex);
+            }
+          }
+          continue;
+        }
         if (eventType == "noteOff") {
           event.type = Event::kNoteOffEvent;
           event.noteOff.channel = channel;
