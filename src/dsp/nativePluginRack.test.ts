@@ -85,3 +85,25 @@ test('native MIDI render planner clamps extreme velocity and ignores invalid/neg
  assert.equal(plan.events[0].pitch,61);
  assert.equal(plan.events[0].velocity,1);
 });
+
+test('native MIDI schedule retains controller, pitch bend, aftertouch and program events',()=>{
+ const plan=buildNativeMidiRenderPlan([{
+  startBeat:0,notes:[{pitch:60,startBeat:0,durationBeats:1,velocity:.8}],
+  controllerEvents:[
+   {id:'cc',type:'controlChange',startBeat:.25,channel:1,controller:74,value:.6},
+   {id:'bend',type:'pitchBend',startBeat:.5,channel:1,value:.75},
+   {id:'pressure',type:'channelPressure',startBeat:.75,channel:1,value:.4},
+   {id:'poly',type:'polyPressure',startBeat:.8,channel:1,pitch:60,value:.3},
+   {id:'program',type:'programChange',startBeat:1,channel:1,value:.2},
+  ],
+ }],120,48000,.25);
+ assert.deepEqual(plan.events.filter(event=>!event.type.startsWith('note')).map(event=>({
+  type:event.type,channel:event.channel,controller:event.controller,pitch:event.pitch,value:event.value,sampleOffset:event.sampleOffset
+ })),[
+  {type:'controlChange',channel:1,controller:74,pitch:60,value:.6,sampleOffset:6000},
+  {type:'pitchBend',channel:1,controller:undefined,pitch:60,value:.75,sampleOffset:12000},
+  {type:'channelPressure',channel:1,controller:undefined,pitch:60,value:.4,sampleOffset:18000},
+  {type:'polyPressure',channel:1,controller:undefined,pitch:60,value:.3,sampleOffset:19200},
+  {type:'programChange',channel:1,controller:undefined,pitch:60,value:.2,sampleOffset:24000},
+ ]);
+});

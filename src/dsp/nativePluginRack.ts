@@ -1,4 +1,4 @@
-import type {AutomationKeyframe} from '../types/daw';
+import type {AutomationKeyframe,MidiClip} from '../types/daw';
 
 export interface NativePluginAutomationEvent {
   id:number;
@@ -46,12 +46,14 @@ export function compensatePluginLatency(
 
 
 export interface NativeMidiEvent {
-  type:'noteOn'|'noteOff';
+  type:'noteOn'|'noteOff'|'controlChange'|'pitchBend'|'channelPressure'|'polyPressure'|'programChange';
   pitch:number;
   velocity:number;
   channel:number;
   noteId:number;
   sampleOffset:number;
+  controller?:number;
+  value?:number;
 }
 export interface NativeMidiRenderPlan {
   events:NativeMidiEvent[];
@@ -61,7 +63,7 @@ export interface NativeMidiRenderPlan {
 
 /** Convert persisted Piano Roll clips into ordered VST3 note events and render length. */
 export function buildNativeMidiRenderPlan(
-  clips:Array<{startBeat:number;notes:Array<{pitch:number;startBeat:number;durationBeats:number;velocity:number}>}>,
+  clips:Array<Pick<MidiClip,'startBeat'|'notes'|'controllerEvents'>>,
   bpm:number,
   sampleRate:number,
   tailGuardSec=.25
@@ -87,7 +89,21 @@ export function buildNativeMidiRenderPlan(
       lastNoteEndSec=Math.max(lastNoteEndSec,endSec);
     }
   }
-  events.sort((a,b)=>a.sampleOffset-b.sampleOffset||(a.type==='noteOff'?-1:1));
+  for(const clip of clips){
+    for(const event of clip.controllerEvents??[]){
+      if(!Number.isFinite(event.startBeat)||event.startBeat<0||!Number.isFinite(event.value))continue;
+      const sampleOffset=Math.round((clip.startBeat+event.startBeat)*secondsPerBeat*sampleRate);
+      if(sampleOffset<0)continue;
+      events.push({
+        type:event.type,pitch:Math.max(0,Math.min(127,Math.round(event.pitch??60))),
+        velocity:Math.max(0,Math.min(1,event.value)),channel:Math.max(0,Math.min(15,Math.round(event.channel))),
+        noteId:0,sampleOffset,controller:event.controller,value:Math.max(0,Math.min(1,event.value)),
+      });
+    }
+  }
+  const priority=(type:NativeMidiEvent['type'])=>type==='noteOff'?0:
+    type==='noteOn'?2:1;
+  events.sort((a,b)=>a.sampleOffset-b.sampleOffset||priority(a.type)-priority(b.type));
   const durationSec=lastNoteEndSec>0?lastNoteEndSec+Math.max(0,tailGuardSec):0;
   return {events,frames:Math.max(0,Math.ceil(durationSec*sampleRate)),durationSec};
 }
