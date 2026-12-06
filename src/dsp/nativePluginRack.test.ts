@@ -37,8 +37,8 @@ test('latency compensation trims only the reported leading delay and preserves t
   Float32Array.from([0,0,-.1,-.2,-.3,-.4,-.5]),
   2
  );
- assert.deepEqual([...aligned.left],[.1,.2,.3,.4,.5]);
- assert.deepEqual([...aligned.right],[-.1,-.2,-.3,-.4,-.5]);
+ for(const [index,value] of [.1,.2,.3,.4,.5].entries())assert.ok(Math.abs(aligned.left[index]-value)<1e-6);
+ for(const [index,value] of [-.1,-.2,-.3,-.4,-.5].entries())assert.ok(Math.abs(aligned.right[index]-value)<1e-6);
 });
 
 test('Cadence project validator preserves a correctly shaped native insert rack',()=>{
@@ -78,7 +78,7 @@ test('Piano Roll clips become correctly ordered VST3 MIDI note-on/off sample eve
 test('native MIDI render planner clamps extreme velocity and ignores invalid/negative events',()=>{
  const plan=buildNativeMidiRenderPlan([{startBeat:0,notes:[
   {pitch:140,startBeat:-1,durationBeats:1,velocity:2},
-  {pitch:61,startBeat:0,durationBeats:1,velocity:2},
+  {pitch:61,startBeat:0,durationBeats:1,velocity:128},
   {pitch:62,startBeat:0,durationBeats:0,velocity:.4},
  ]}],120,48000);
  assert.equal(plan.events.length,2);
