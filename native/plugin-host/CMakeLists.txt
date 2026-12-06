@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.25)
-project(CadenceNativePluginHost LANGUAGES C CXX)
+if(APPLE)
+  project(CadenceNativePluginHost LANGUAGES C CXX OBJCXX)
+else()
+  project(CadenceNativePluginHost LANGUAGES C CXX)
+endif()
 
 include(FetchContent)
 set(SMTG_ENABLE_VST3_PLUGIN_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -29,7 +33,6 @@ add_executable(cadence-vst3-host
 if(WIN32)
   target_sources(cadence-vst3-host PRIVATE "${vst3sdk_SOURCE_DIR}/public.sdk/source/vst/hosting/module_win32.cpp")
 elseif(APPLE)
-  enable_language(OBJCXX)
   target_sources(cadence-vst3-host PRIVATE "${vst3sdk_SOURCE_DIR}/public.sdk/source/vst/hosting/module_mac.mm")
   set_source_files_properties("${vst3sdk_SOURCE_DIR}/public.sdk/source/vst/hosting/module_mac.mm" PROPERTIES COMPILE_FLAGS "-fobjc-arc")
   target_link_libraries(cadence-vst3-host PRIVATE "-framework CoreFoundation")
