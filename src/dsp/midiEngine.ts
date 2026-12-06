@@ -46,7 +46,7 @@ export class MidiSampleRoundRobin {
 
 /** Parse sample-bank filename note labels such as Piano_C3_soft.wav or Violin_F#4_RR2.wav. */
 export function inferMidiRootNoteFromFilename(filename:string,fallback=60):number {
- const match=filename.match(/(?:^|[_\\s.-])([A-Ga-g])([#b]?)(-?\\d{1,2})(?=[_\\s.-]|$)/);
+ const match=filename.match(/(?:^|[_\s.-])([A-Ga-g])([#b]?)(-?\d{1,2})(?=[_\s.-]|$)/);
  if(!match)return Math.max(0,Math.min(127,Math.round(fallback)));
  const notes:Record<string,number>={C:0,D:2,E:4,F:5,G:7,A:9,B:11};
  const pitch=notes[match[1].toUpperCase()]+(match[2]==='#'?1:match[2]==='b'?-1:0)+12*(Number(match[3])+1);
