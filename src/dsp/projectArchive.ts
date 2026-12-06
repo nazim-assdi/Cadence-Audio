@@ -41,7 +41,18 @@ export function isDawProject(value: unknown): value is DawProject {
     const zonesValid=zones===undefined||(Array.isArray(zones)&&zones.every((zone)=>
       isRecord(zone)&&typeof zone.sourceId==='string'&&typeof zone.rootNote==='number'&&typeof zone.lowNote==='number'&&typeof zone.highNote==='number'
     ));
-    return audioClipsValid&&midiClipsValid&&zonesValid;
+    const rack=track.nativePluginRack;
+    const nativeRackValid=rack===undefined||(Array.isArray(rack)&&rack.every((slot)=>
+      isRecord(slot)&&typeof slot.id==='string'&&(slot.format==='VST3'||slot.format==='AU')&&
+      typeof slot.name==='string'&&typeof slot.enabled==='boolean'&&
+      (slot.path===undefined||typeof slot.path==='string')&&
+      (slot.classId===undefined||typeof slot.classId==='string')&&
+      (slot.componentState===undefined||typeof slot.componentState==='string')&&
+      (slot.controllerState===undefined||typeof slot.controllerState==='string')&&
+      (slot.parameters===undefined||isRecord(slot.parameters))&&
+      (slot.automation===undefined||isRecord(slot.automation))
+    ));
+    return audioClipsValid&&midiClipsValid&&zonesValid&&nativeRackValid;
   });
 }
 
