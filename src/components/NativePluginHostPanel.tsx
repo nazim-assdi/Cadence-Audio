@@ -5,7 +5,7 @@ import type {NativePluginSlot} from '../types/daw';
 type PluginFormat='VST3'|'AU';
 type NativePlugin={
  format:PluginFormat;name:string;vendor?:string;version?:string;path?:string;classId?:string;
- type?:number;subtype?:number;manufacturer?:number;category?:string;subCategories?:string;
+ type?:number;subtype?:number;manufacturer?:number;category?:string;subCategories?:string[];instrument?:boolean;
 };
 type Parameter={id:number;title:string;unit?:string;value:number;minimum?:number;maximum?:number;stepCount?:number;automatable?:boolean;flags?:number;};
 interface Props{
@@ -195,7 +195,7 @@ export function NativePluginHostPanel({rack,instrument,playheadSec,onRackChange,
   <div className="mx-auto max-w-6xl space-y-4">
    <header className="flex flex-wrap items-start justify-between gap-3">
     <div><span className="studio-eyebrow">NATIVE EXTENSIONS</span><h1 className="mt-1 text-lg font-semibold">Native Plugin Host & Rack</h1>
-     <p className="mt-1 text-xs text-[#A9AA9D]">Per-track VST3/AU insert chain · saved with the Cadence project</p></div>
+     <p className="mt-1 text-xs text-[#A9AA9D]">Per-track VST3/AU effect rack plus VST3 MIDI instrument rendering · saved with the project</p></div>
     <div className="flex items-center gap-2 rounded-lg border border-white/10 bg-[#30342D] p-1">
      <button type="button" onClick={()=>{setFormat('VST3');setPlugins([]);}} className={'rounded-md px-3 py-2 text-xs '+(format==='VST3'?'bg-[#B8794B] text-[#201A14]':'text-[#C8C8BC]')}>VST3</button>
      <button type="button" disabled={!isMac} onClick={()=>{setFormat('AU');setPlugins([]);}} className={'rounded-md px-3 py-2 text-xs '+(format==='AU'?'bg-[#B8794B] text-[#201A14]':'text-[#C8C8BC] disabled:opacity-30')}>Audio Unit</button>
@@ -205,13 +205,13 @@ export function NativePluginHostPanel({rack,instrument,playheadSec,onRackChange,
    <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr_1.15fr]">
     <section className="studio-panel min-h-72 p-4">
      <div className="mb-3 flex items-center justify-between gap-2">
-      <div className="flex items-center gap-2"><PlugZap className="h-4 w-4 text-[#D09A64]"/><div><p className="studio-eyebrow">PLUGIN BROWSER</p><h2 className="mt-1 text-sm font-semibold">Installed {format} effects</h2></div></div>
+      <div className="flex items-center gap-2"><PlugZap className="h-4 w-4 text-[#D09A64]"/><div><p className="studio-eyebrow">PLUGIN BROWSER</p><h2 className="mt-1 text-sm font-semibold">Installed {format} modules</h2></div></div>
       <button type="button" onClick={()=>void scan()} disabled={!supported||busy||(format==='AU'&&!isMac)} className="rounded-lg border border-white/10 bg-[#30342D] px-3 py-2 text-xs text-[#E8E5D9] disabled:opacity-40"><RefreshCw className={'mr-1 inline h-3.5 w-3.5 '+(busy?'animate-spin':'')}/>Scan</button>
      </div>
      {plugins.length===0?<div className="flex min-h-40 flex-col items-center justify-center text-center text-[#93978A]"><Cpu className="h-7 w-7 opacity-60"/><p className="mt-2 text-xs">No scan results yet</p><p className="mt-1 max-w-xs text-[10px]">Scans the operating system's standard plug-in locations.</p></div>
       :<div className="max-h-[460px] space-y-1 overflow-auto">{plugins.map((plugin,index)=><div key={plugin.format==='VST3'?plugin.path+'-'+plugin.classId:index} className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[#2B3028] p-2.5">
-        <div className="min-w-0"><p className="truncate text-xs font-semibold">{plugin.name}</p><p className="truncate text-[10px] text-[#92968A]">{plugin.vendor||plugin.path||'Native plug-in'} {plugin.version?'· '+plugin.version:''}</p></div>
-        <button type="button" disabled={busy} onClick={()=>void addPlugin(plugin)} className="shrink-0 rounded-md bg-[#B8794B] px-3 py-1.5 text-[10px] font-semibold text-[#201A14] disabled:opacity-40">Add to rack</button>
+        <div className="min-w-0"><p className="truncate text-xs font-semibold">{plugin.name}</p><p className="truncate text-[10px] text-[#92968A]">{plugin.instrument?'Instrument':'Effect'} · {plugin.vendor||plugin.path||'Native plug-in'} {plugin.version?'· '+plugin.version:''}</p></div>
+        <button type="button" disabled={busy} onClick={()=>void addPlugin(plugin)} className="shrink-0 rounded-md bg-[#B8794B] px-3 py-1.5 text-[10px] font-semibold text-[#201A14] disabled:opacity-40">{plugin.instrument?'Assign instrument':'Add to rack'}</button>
        </div>)}</div>}
     </section>
     <div className="space-y-4">

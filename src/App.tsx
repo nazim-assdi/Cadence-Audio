@@ -847,7 +847,6 @@ export default function App() {
     if(!midiClips.some(clip=>clip.notes.length))throw new Error('This MIDI track has no notes to render.');
 
     const nativeRate=48000;
-    const secondsPerBeat=60/Math.max(20,Math.min(300,currentProject.bpm));
     const renderPlan=buildNativeMidiRenderPlan(target.midiClips??[],currentProject.bpm,nativeRate,.25);
     const events=renderPlan.events;
     const frames=renderPlan.frames;

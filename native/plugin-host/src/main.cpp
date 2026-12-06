@@ -105,7 +105,7 @@ public:
           {"version", info.version()},
           {"category", info.category()},
           {"subCategories", info.subCategories()},
-          {"instrument", std::find(info.subCategories().begin(), info.subCategories().end(), "Instrument") != info.subCategories().end()}
+          {"instrument", std::any_of(info.subCategories().begin(), info.subCategories().end(), [](const std::string& value) { return value.find("Instrument") != std::string::npos; })}
         });
       }
     }
@@ -124,7 +124,7 @@ public:
     for (const auto& info : factory.classInfos()) {
       if (info.category() != kVstAudioEffectClass) continue;
       if (!wantedClassId.empty() && info.ID().toString() != wantedClassId) continue;
-      instrumentMode = std::find(info.subCategories().begin(), info.subCategories().end(), "Instrument") != info.subCategories().end();
+      instrumentMode = std::any_of(info.subCategories().begin(), info.subCategories().end(), [](const std::string& value) { return value.find("Instrument") != std::string::npos; });
       PluginContextFactory::instance().setPluginContext(gHostContext);
       provider = owned(new PlugProvider(factory, info, true));
       openedName = info.name();
@@ -342,6 +342,8 @@ public:
         }
       }
       processData.numSamples = static_cast<int32>(count);
+      for (int32 inputBus = 0; inputBus < processData.numInputs; ++inputBus)
+        processData.inputs[inputBus].silenceFlags = instrumentMode ? UINT64_MAX : 0;
       processData.outputs[0].silenceFlags = 0;
       processContext.continousTimeSamples = samplePosition;
       processContext.projectTimeSamples = samplePosition;
