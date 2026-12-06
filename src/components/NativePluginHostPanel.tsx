@@ -10,13 +10,16 @@ type NativePlugin={
 type Parameter={id:number;title:string;unit?:string;value:number;minimum?:number;maximum?:number;stepCount?:number;automatable?:boolean;flags?:number;};
 interface Props{
  rack:NativePluginSlot[];
+ instrument?:NativePluginSlot;
  playheadSec:number;
  onRackChange:(rack:NativePluginSlot[])=>void;
+ onInstrumentChange:(instrument:NativePluginSlot|undefined)=>void;
  onProcessAudioFile:(file:File,rack:NativePluginSlot[])=>Promise<void>;
+ onRenderMidiInstrument:(instrument:NativePluginSlot)=>Promise<void>;
 }
 const makeInstanceId=()=>`cadence-plugin-${Date.now()}-${Math.floor(Math.random()*100000)}`;
 
-export function NativePluginHostPanel({rack,playheadSec,onRackChange,onProcessAudioFile}:Props){
+export function NativePluginHostPanel({rack,instrument,playheadSec,onRackChange,onInstrumentChange,onProcessAudioFile,onRenderMidiInstrument}:Props){
  const bridge=window.cadenceDesktop;
  const [format,setFormat]=useState<PluginFormat>('VST3');
  const [plugins,setPlugins]=useState<NativePlugin[]>([]);
@@ -27,7 +30,7 @@ export function NativePluginHostPanel({rack,playheadSec,onRackChange,onProcessAu
  const [renderBusy,setRenderBusy]=useState(false);
  const [showAutomation,setShowAutomation]=useState(false);
  const fileInput=useRef<HTMLInputElement|null>(null);
- const activeSlot=rack.find(slot=>slot.id===activeId)??null;
+ const activeSlot=rack.find(slot=>slot.id===activeId)??(instrument?.id===activeId?instrument:null);
  const supported=Boolean(bridge?.nativePluginRequest);
  const isMac=bridge?.platform==='darwin';
  const subtitle=useMemo(()=>activeSlot
@@ -35,6 +38,7 @@ export function NativePluginHostPanel({rack,playheadSec,onRackChange,onProcessAu
   :'Plugin instances are stored in the selected track rack.',[activeSlot]);
 
  const patchSlot=(id:string,patch:Partial<NativePluginSlot>)=>{
+  if(instrument?.id===id){onInstrumentChange({...instrument,...patch});return;}
   onRackChange(rack.map(slot=>slot.id===id?{...slot,...patch}:slot));
  };
  const scan=async()=>{
@@ -117,7 +121,15 @@ export function NativePluginHostPanel({rack,playheadSec,onRackChange,onProcessAu
    try{await bridge.nativePluginRequest({command:commandFor(slot,'close'),instanceId:slot.id});}catch{}
   }
   if(activeId===slot.id){setActiveId(null);setParameters([]);}
-  onRackChange(rack.filter(item=>item.id!==slot.id));
+  if(instrument?.id===slot.id)onInstrumentChange(undefined);
+  else onRackChange(rack.filter(item=>item.id!==slot.id));
+ };
+ const renderInstrument=async()=>{
+  if(!instrument){setStatus('Assign a VST3 instrument to this MIDI track first.');return;}
+  setRenderBusy(true);setStatus('Rendering MIDI notes through '+instrument.name+'…');
+  try{await onRenderMidiInstrument(instrument);setStatus('Instrument MIDI render completed and added to the timeline.');}
+  catch(error){setStatus(error instanceof Error?error.message:'MIDI instrument rendering failed.');}
+  finally{setRenderBusy(false);}
  };
  const moveSlot=(id:string,delta:number)=>{
   const from=rack.findIndex(slot=>slot.id===id),to=from+delta;
@@ -151,7 +163,7 @@ export function NativePluginHostPanel({rack,playheadSec,onRackChange,onProcessAu
  };
  const addAutomationPoint=(parameter:Parameter)=>{
   if(!activeSlot)return;
-  if(activeSlot.format==='AU'){setStatus('Sample-accurate parameter automation is available for VST3 slots only in this host stage.');return;}
+  if(activeSlot.format==='AU'||activeSlot.role==='instrument'){setStatus('Sample-accurate parameter automation currently applies to VST3 effect slots only.');return;}
   const key=String(parameter.id);
   const points=[...(activeSlot.automation?.[key]??[]),{
    id:'native-auto-'+Date.now(),timeSec:Math.max(0,playheadSec),value:Math.max(0,Math.min(1,parameter.value))
