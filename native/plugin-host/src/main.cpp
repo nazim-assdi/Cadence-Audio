@@ -542,6 +542,7 @@ private:
   ProcessContext processContext{};
   std::string openedPath, openedName;
 };
+} // namespace
 
 json dispatch(std::map<std::string, std::unique_ptr<Vst3Instance>>& instances,
               Vst3Instance& scanner, const json& request) {
