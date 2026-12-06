@@ -1,0 +1,282 @@
+#include <algorithm>
+#include <cstdint>
+#include <iostream>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+#include "public.sdk/source/vst/hosting/hostclasses.h"
+#include "public.sdk/source/vst/hosting/module.h"
+#include "public.sdk/source/vst/hosting/plugprovider.h"
+#include "public.sdk/source/vst/hosting/processdata.h"
+#include "public.sdk/source/vst/hosting/eventlist.h"
+#include "public.sdk/source/vst/hosting/parameterchanges.h"
+#include "pluginterfaces/vst/ivstaudioprocessor.h"
+#include "pluginterfaces/vst/ivsteditcontroller.h"
+#include "pluginterfaces/vst/ivstcomponent.h"
+#include "public.sdk/source/vst/utility/stringconvert.h"
+
+#ifdef CADENCE_HAS_AUDIO_UNIT
+#include "au_host.h"
+#endif
+
+using json = nlohmann::json;
+using namespace Steinberg;
+using namespace Steinberg::Vst;
+
+namespace {
+FUnknown* gHostContext = new HostApplication();
+
+class Vst3Instance {
+public:
+  ~Vst3Instance() { close(); }
+
+  void close() {
+    if (processor) processor->setProcessing(false);
+    if (component) component->setActive(false);
+    processor = nullptr;
+    controller = nullptr;
+    component = nullptr;
+    provider = nullptr;
+    module = nullptr;
+    openedPath.clear();
+    openedName.clear();
+  }
+
+  json scan() {
+    json entries = json::array();
+    for (const auto& path : VST3::Hosting::Module::getModulePaths()) {
+      std::string error;
+      auto loaded = VST3::Hosting::Module::create(path, error);
+      if (!loaded) continue;
+      auto factory = loaded->getFactory();
+      factory.setHostContext(gHostContext);
+      for (const auto& info : factory.classInfos()) {
+        if (info.category() != kVstAudioEffectClass) continue;
+        entries.push_back({
+          {"path", path},
+          {"classId", info.ID().toString()},
+          {"name", info.name()},
+          {"vendor", info.vendor()},
+          {"version", info.version()},
+          {"category", info.category()}
+        });
+      }
+    }
+    return entries;
+  }
+
+  json open(const std::string& path, const std::string& wantedClassId) {
+    close();
+    std::string error;
+    module = VST3::Hosting::Module::create(path, error);
+    if (!module) throw std::runtime_error("VST3 module load failed: " + error);
+    auto factory = module->getFactory();
+    factory.setHostContext(gHostContext);
+
+    bool found = false;
+    for (const auto& info : factory.classInfos()) {
+      if (info.category() != kVstAudioEffectClass) continue;
+      if (!wantedClassId.empty() && info.ID().toString() != wantedClassId) continue;
+      provider = owned(new PlugProvider(factory, info, true));
+      openedName = info.name();
+      found = true;
+      break;
+    }
+    if (!found) throw std::runtime_error("No matching VST3 audio-effect class was found.");
+    if (!provider->initialize()) throw std::runtime_error("VST3 PlugProvider initialization failed.");
+
+    component = provider->getComponentPtr();
+    controller = provider->getControllerPtr();
+    processor = FUnknownPtr<IAudioProcessor>(component);
+    if (!component || !processor) throw std::runtime_error("Plug-in does not expose IAudioProcessor.");
+
+    const int32 inputs = component->getBusCount(kAudio, kInput);
+    const int32 outputs = component->getBusCount(kAudio, kOutput);
+    for (int32 i = 0; i < inputs; ++i) component->activateBus(kAudio, kInput, i, true);
+    for (int32 i = 0; i < outputs; ++i) component->activateBus(kAudio, kOutput, i, true);
+
+    processData.prepare(*component, kMaxBlock, kSample32);
+    processData.processMode = kRealtime;
+    processData.symbolicSampleSize = kSample32;
+    processData.inputEvents = &events;
+    processData.inputParameterChanges = &inputChanges;
+    processData.outputParameterChanges = &outputChanges;
+    processData.processContext = &processContext;
+
+    processContext = {};
+    processContext.sampleRate = kSampleRate;
+    processContext.tempo = 120.0;
+    processContext.timeSigNumerator = 4;
+    processContext.timeSigDenominator = 4;
+    processContext.state = ProcessContext::kTempoValid | ProcessContext::kTimeSigValid;
+
+    ProcessSetup setup{};
+    setup.processMode = kRealtime;
+    setup.symbolicSampleSize = kSample32;
+    setup.maxSamplesPerBlock = kMaxBlock;
+    setup.sampleRate = kSampleRate;
+    if (processor->setupProcessing(setup) != kResultOk)
+      throw std::runtime_error("VST3 setupProcessing failed.");
+    if (component->setActive(true) != kResultOk)
+      throw std::runtime_error("VST3 component activation failed.");
+    if (processor->setProcessing(true) != kResultOk)
+      throw std::runtime_error("VST3 setProcessing failed.");
+
+    openedPath = path;
+    return describe();
+  }
+
+  json describe() const {
+    json result{
+      {"format", "VST3"},
+      {"path", openedPath},
+      {"name", openedName},
+      {"sampleRate", kSampleRate},
+      {"maxBlockSize", kMaxBlock},
+      {"processingMode", "native-offline-block"},
+      {"parameters", json::array()},
+      {"inputs", json::array()},
+      {"outputs", json::array()}
+    };
+    if (component) {
+      for (int32 dirIndex = 0; dirIndex < 2; ++dirIndex) {
+        const auto direction = dirIndex == 0 ? kInput : kOutput;
+        const int32 count = component->getBusCount(kAudio, direction);
+        for (int32 i = 0; i < count; ++i) {
+          BusInfo info{};
+          if (component->getBusInfo(kAudio, direction, i, info) == kResultOk) {
+            const auto name = StringConvert::convert(info.name, 128);
+            result[dirIndex == 0 ? "inputs" : "outputs"].push_back({
+              {"index", i}, {"name", name}, {"channels", info.channelCount}
+            });
+          }
+        }
+      }
+    }
+    if (controller) {
+      const int32 count = controller->getParameterCount();
+      for (int32 i = 0; i < count; ++i) {
+        ParameterInfo info{};
+        if (controller->getParameterInfo(i, info) != kResultOk) continue;
+        result["parameters"].push_back({
+          {"id", info.id},
+          {"title", StringConvert::convert(info.title, 128)},
+          {"unit", StringConvert::convert(info.units, 128)},
+          {"value", controller->getParamNormalized(info.id)},
+          {"stepCount", info.stepCount},
+          {"automatable", (info.flags & ParameterInfo::kCanAutomate) != 0}
+        });
+      }
+    }
+    return result;
+  }
+
+  json setParameter(ParamID id, double value) {
+    if (!controller) throw std::runtime_error("No VST3 plug-in is open.");
+    const auto normalized = std::clamp(value, 0.0, 1.0);
+    if (controller->setParamNormalized(id, normalized) != kResultOk)
+      throw std::runtime_error("Plug-in rejected the parameter value.");
+    return {{"id", id}, {"value", controller->getParamNormalized(id)}};
+  }
+
+  json process(const json& request) {
+    if (!processor || !component) throw std::runtime_error("No VST3 plug-in is open.");
+    const auto& leftJson = request.at("left");
+    const auto& rightJson = request.at("right");
+    if (!leftJson.is_array() || !rightJson.is_array() || leftJson.size() != rightJson.size())
+      throw std::runtime_error("Stereo input arrays must have equal lengths.");
+    const auto frames = leftJson.size();
+    if (frames == 0 || frames > static_cast<size_t>(kMaxBlock))
+      throw std::runtime_error("Audio block must contain 1..512 frames.");
+
+    std::vector<Sample32> left(frames), right(frames);
+    for (size_t i = 0; i < frames; ++i) {
+      left[i] = leftJson[i].get<float>();
+      right[i] = rightJson[i].get<float>();
+    }
+    if (processData.numInputs < 1 || processData.numOutputs < 1)
+      throw std::runtime_error("This host bridge currently requires at least one audio input and output bus.");
+    const auto inChannels = processData.inputs[0].numChannels;
+    if (inChannels < 1) throw std::runtime_error("The plug-in has no active input channels.");
+    processData.setChannelBuffer(kInput, 0, 0, left.data());
+    if (inChannels > 1) processData.setChannelBuffer(kInput, 0, 1, right.data());
+    for (int32 ch = 2; ch < inChannels; ++ch) {
+      auto silence = std::vector<Sample32>(frames, 0.0f);
+      processData.setChannelBuffer(kInput, 0, ch, silence.data());
+    }
+
+    processData.numSamples = static_cast<int32>(frames);
+    processContext.continousTimeSamples = samplePosition;
+    processContext.projectTimeSamples = samplePosition;
+    if (processor->process(processData) != kResultOk)
+      throw std::runtime_error("VST3 IAudioProcessor::process failed.");
+    samplePosition += static_cast<int64>(frames);
+
+    if (processData.numOutputs < 1 || processData.outputs[0].numChannels < 1)
+      throw std::runtime_error("The plug-in produced no audio output.");
+    auto* outLeft = processData.outputs[0].channelBuffers32[0];
+    auto* outRight = processData.outputs[0].numChannels > 1
+      ? processData.outputs[0].channelBuffers32[1] : outLeft;
+    json outputLeft = json::array(), outputRight = json::array();
+    for (size_t i = 0; i < frames; ++i) {
+      outputLeft.push_back(outLeft[i]);
+      outputRight.push_back(outRight[i]);
+    }
+    return {{"left", outputLeft}, {"right", outputRight}, {"frames", frames}};
+  }
+
+private:
+  static constexpr int32 kMaxBlock = 512;
+  static constexpr double kSampleRate = 48000.0;
+  int64 samplePosition = 0;
+  VST3::Hosting::Module::Ptr module;
+  IPtr<PlugProvider> provider;
+  IPtr<IComponent> component;
+  IPtr<IEditController> controller;
+  FUnknownPtr<IAudioProcessor> processor;
+  HostProcessData processData;
+  EventList events;
+  ParameterChanges inputChanges, outputChanges;
+  ProcessContext processContext{};
+  std::string openedPath, openedName;
+};
+
+json dispatch(Vst3Instance& host, const json& request) {
+  const std::string command = request.value("command", "");
+  if (command == "scan-vst3") return {{"plugins", host.scan()}};
+  if (command == "open-vst3")
+    return host.open(request.at("path").get<std::string>(), request.value("classId", ""));
+  if (command == "close-vst3") { host.close(); return {{"closed", true}}; }
+  if (command == "describe-vst3") return host.describe();
+  if (command == "set-vst3-parameter")
+    return host.setParameter(request.at("id").get<ParamID>(), request.at("value").get<double>());
+  if (command == "process-vst3") return host.process(request);
+#ifdef CADENCE_HAS_AUDIO_UNIT
+  if (command.rfind("scan-au", 0) == 0) return cadenceScanAudioUnits();
+  if (command.rfind("open-au", 0) == 0) return cadenceOpenAudioUnit(request);
+#endif
+  throw std::runtime_error("Unknown native-host command: " + command);
+}
+}
+
+int main() {
+  Vst3Instance host;
+  std::string line;
+  while (std::getline(std::cin, line)) {
+    try {
+      const auto request = json::parse(line);
+      const auto id = request.value("id", json(nullptr));
+      json response{{"id", id}, {"ok", true}, {"result", dispatch(host, request)}};
+      std::cout << response.dump() << std::endl;
+    } catch (const std::exception& error) {
+      json response{{"ok", false}, {"error", error.what()}};
+      try { response["id"] = json::parse(line).value("id", json(nullptr)); } catch (...) {}
+      std::cout << response.dump() << std::endl;
+    }
+  }
+  host.close();
+  return 0;
+}
