@@ -1708,9 +1708,13 @@ export default function App() {
         {activeView === 'plugins' && (
           <NativePluginHostPanel
             rack={project.tracks.find(track=>track.id===selectedTrackId)?.nativePluginRack??[]}
+            instrument={project.tracks.find(track=>track.id===selectedTrackId)?.nativeInstrument}
             playheadSec={playheadSec}
             onRackChange={(rack)=>commitProject(prev=>({...prev,tracks:prev.tracks.map(track=>
               track.id===selectedTrackId?{...track,nativePluginRack:rack}:track)}))}
+            onInstrumentChange={(instrument)=>commitProject(prev=>({...prev,tracks:prev.tracks.map(track=>
+              track.id===selectedTrackId?{...track,nativeInstrument:instrument}:track)}))}
+            onRenderMidiInstrument={handleRenderMidiInstrument}
             onProcessAudioFile={handleRenderThroughNativePlugin}
           />
         )}
