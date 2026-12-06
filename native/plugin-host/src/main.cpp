@@ -103,7 +103,9 @@ public:
           {"name", info.name()},
           {"vendor", info.vendor()},
           {"version", info.version()},
-          {"category", info.category()}
+          {"category", info.category()},
+          {"subCategories", info.subCategories()},
+          {"instrument", std::find(info.subCategories().begin(), info.subCategories().end(), "Instrument") != info.subCategories().end()}
         });
       }
     }
@@ -122,6 +124,7 @@ public:
     for (const auto& info : factory.classInfos()) {
       if (info.category() != kVstAudioEffectClass) continue;
       if (!wantedClassId.empty() && info.ID().toString() != wantedClassId) continue;
+      instrumentMode = std::find(info.subCategories().begin(), info.subCategories().end(), "Instrument") != info.subCategories().end();
       PluginContextFactory::instance().setPluginContext(gHostContext);
       provider = owned(new PlugProvider(factory, info, true));
       openedName = info.name();
@@ -138,9 +141,8 @@ public:
 
     const int32 inputs = component->getBusCount(kAudio, kInput);
     const int32 outputs = component->getBusCount(kAudio, kOutput);
-    if ((inputs != 0 && inputs != 1) || outputs != 1)
-      throw std::runtime_error("This host supports one stereo output bus and either zero (instrument) or one (effect) main input bus.");
-    instrumentMode = inputs == 0;
+    if ((!instrumentMode && inputs != 1) || outputs != 1)
+      throw std::runtime_error("This host supports one stereo output bus and either one (effect) or subcategory-defined instrument routing.");
 
     BusInfo outputInfo{};
     if (component->getBusInfo(kAudio, kOutput, 0, outputInfo) != kResultTrue || outputInfo.busType != kMain)
