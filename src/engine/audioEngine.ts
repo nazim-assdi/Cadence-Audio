@@ -1,7 +1,7 @@
 import type {DawProject,MeterSnapshot,RecordingConfig,Track,MidiInstrumentState} from '../types/daw';
 import {applyHighQualityMasterPass,encodeWavBuffer} from '../dsp/dynamicsAndMeters';
 import {BS1770LoudnessMeter,measureTruePeakDb} from '../dsp/bs1770';
-import {DEFAULT_MIDI_INSTRUMENT,midiNoteToFrequency,selectMidiSampleZone} from '../dsp/midiEngine';
+import {DEFAULT_MIDI_INSTRUMENT,midiNoteToFrequency,selectMidiSampleZone,MidiSampleRoundRobin} from '../dsp/midiEngine';
 import { calculatePhaseCorrelation } from '../dsp/midSide';
 import {
   applyInputChannelAndPreamp,
@@ -58,8 +58,8 @@ function scheduleMidiVoice(ctx:BaseAudioContext,destination:AudioNode,pitch:numb
 }
 
 
-function resolveMidiSample(instrument:MidiInstrumentState,pitch:number,sources:Record<string,AudioBuffer>,velocity=1):{buffer:AudioBuffer|undefined;instrument:MidiInstrumentState}{
- const zone=selectMidiSampleZone(instrument.sampleZones??[],pitch,velocity);
+function resolveMidiSample(instrument:MidiInstrumentState,pitch:number,sources:Record<string,AudioBuffer>,velocity=1,roundRobin?:MidiSampleRoundRobin):{buffer:AudioBuffer|undefined;instrument:MidiInstrumentState}{
+ const zone=roundRobin?roundRobin.select(instrument.sampleZones??[],pitch,velocity):selectMidiSampleZone(instrument.sampleZones??[],pitch,velocity);
  const sourceId=zone?.sourceId??instrument.sampleSourceId;
  return {buffer:sourceId?sources[sourceId]:undefined,instrument:zone?{...instrument,sampleRootNote:zone.rootNote,sampleLoop:zone.loop}:instrument};
 }
@@ -188,6 +188,7 @@ export class StudioAudioEngine {
   private sources: Record<string, AudioBuffer> = {};
   private activeNodes: ActivePlaybackNode[] = [];
   private activeMidiVoices:ActiveMidiVoice[]=[];
+  private midiSampleRoundRobin=new MidiSampleRoundRobin();
   private loudnessMeter=new BS1770LoudnessMeter(48000);
   private lastMeterCaptureSec=0;
   private trackNodes: Map<string, TrackAudioNodes> = new Map();
@@ -1015,7 +1016,7 @@ export class StudioAudioEngine {
         const elapsed=Math.max(0,startTimeSec-noteStart);
         const when=ctx.currentTime+Math.max(0,noteStart-startTimeSec);
         const instrument=track.instrument??DEFAULT_MIDI_INSTRUMENT;
-        const resolved=resolveMidiSample(instrument,note.pitch,this.sources,note.velocity);
+        const resolved=resolveMidiSample(instrument,note.pitch,this.sources,note.velocity,this.midiSampleRoundRobin);
         this.activeMidiVoices.push(resolved.buffer
           ? scheduleMidiSampleVoice(ctx,nodes.inputGain,resolved.buffer,note.pitch,when,noteDuration,note.velocity,resolved.instrument)
           : scheduleMidiVoice(ctx,nodes.inputGain,note.pitch,when,noteDuration,note.velocity,instrument,elapsed));
@@ -1096,7 +1097,7 @@ export class StudioAudioEngine {
     const track=project.tracks.find(t=>t.id===trackId);if(!track)return;
     const nodes=this.getOrCreateTrackNodes(track);
     const instrument=track.instrument??DEFAULT_MIDI_INSTRUMENT;
-    const resolved=resolveMidiSample(instrument,pitch,this.sources,.82);
+    const resolved=resolveMidiSample(instrument,pitch,this.sources,.82,this.midiSampleRoundRobin);
     this.activeMidiVoices.push(resolved.buffer
       ? scheduleMidiSampleVoice(ctx,nodes.inputGain,resolved.buffer,pitch,ctx.currentTime+.006,.48,.82,resolved.instrument)
       : scheduleMidiVoice(ctx,nodes.inputGain,pitch,ctx.currentTime+.006,.48,.82,instrument));
@@ -1604,6 +1605,7 @@ export class StudioAudioEngine {
     durationSec: number;
     gainAppliedDb: number;
   }> {
+    this.midiSampleRoundRobin.reset();
     const sampleRate = project.master.sampleRate;
     const tailSec = project.master.exportTailSec ?? 1;
     let maxEndSec = 16;
@@ -1938,7 +1940,7 @@ export class StudioAudioEngine {
         const start=((midiClip.startBeat+note.startBeat)*60)/project.bpm;
         const duration=(note.durationBeats*60)/project.bpm;
         const instrument=track.instrument??DEFAULT_MIDI_INSTRUMENT;
-        const resolved=resolveMidiSample(instrument,note.pitch,this.sources,note.velocity);
+        const resolved=resolveMidiSample(instrument,note.pitch,this.sources,note.velocity,this.midiSampleRoundRobin);
         if(resolved.buffer)scheduleMidiSampleVoice(offline,trkGain,resolved.buffer,note.pitch,start,duration,note.velocity,resolved.instrument);
         else scheduleMidiVoice(offline,trkGain,note.pitch,start,duration,note.velocity,instrument);
       }

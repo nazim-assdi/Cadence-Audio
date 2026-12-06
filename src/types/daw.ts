@@ -492,7 +492,7 @@ export interface VcaGroup {
 export type MidiWaveform = 'sine' | 'triangle' | 'sawtooth' | 'square';
 export interface MidiNote { id:string; pitch:number; startBeat:number; durationBeats:number; velocity:number; }
 export interface MidiClip { id:string; name:string; startBeat:number; lengthBeats:number; notes:MidiNote[]; }
-export interface MidiSampleZone { id:string; name:string; sourceId:string; rootNote:number; lowNote:number; highNote:number; /** 0..1 velocity range; omitted in legacy projects means full range. */ lowVelocity?:number; highVelocity?:number; loop:boolean; }
+export interface MidiSampleZone { id:string; name:string; sourceId:string; rootNote:number; lowNote:number; highNote:number; /** 0..1 velocity range; omitted in legacy projects means full range. */ lowVelocity?:number; highVelocity?:number; roundRobinGroup?:string; roundRobinOrder?:number; loop:boolean; }
 export interface MidiInstrumentState {
   waveform:MidiWaveform; attackMs:number; decayMs:number; sustain:number; releaseMs:number;
   cutoffHz:number; resonance:number; detuneCents:number; secondOscillatorMix:number; outputLevel:number;

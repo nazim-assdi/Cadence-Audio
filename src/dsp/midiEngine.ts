@@ -23,3 +23,32 @@ export function selectMidiSampleZone(zones:MidiSampleZone[],pitch:number,velocit
   return score<bestScore?zone:best;
  });
 }
+/** Stateful round-robin selector. Each key/velocity split advances independently. */
+export class MidiSampleRoundRobin {
+ private cursors=new Map<string,number>();
+ select(zones:MidiSampleZone[],pitch:number,velocity=1):MidiSampleZone|undefined {
+  const selected=selectMidiSampleZone(zones,pitch,velocity);
+  if(!selected?.roundRobinGroup)return selected;
+  const group=selected.roundRobinGroup;
+  const matching=zones.filter(zone=>zone.roundRobinGroup===group&&pitch>=zone.lowNote&&pitch<=zone.highNote&&
+   velocity>=(zone.lowVelocity??0)&&velocity<=(zone.highVelocity??1))
+   .sort((a,b)=>(a.roundRobinOrder??0)-(b.roundRobinOrder??0)||a.id.localeCompare(b.id));
+  if(matching.length<2)return selected;
+  const key=group+'|'+selected.lowNote+'-'+selected.highNote+'|'+(selected.lowVelocity??0)+'-'+(selected.highVelocity??1);
+  const cursor=this.cursors.get(key)??0;this.cursors.set(key,cursor+1);
+  return matching[cursor%matching.length];
+ }
+ reset(group?:string){
+  if(!group)this.cursors.clear();
+  else for(const key of this.cursors.keys())if(key.startsWith(group+'|'))this.cursors.delete(key);
+ }
+}
+
+/** Parse sample-bank filename note labels such as Piano_C3_soft.wav or Violin_F#4_RR2.wav. */
+export function inferMidiRootNoteFromFilename(filename:string,fallback=60):number {
+ const match=filename.match(/(?:^|[_\\s.-])([A-Ga-g])([#b]?)(-?\\d{1,2})(?=[_\\s.-]|$)/);
+ if(!match)return Math.max(0,Math.min(127,Math.round(fallback)));
+ const notes:Record<string,number>={C:0,D:2,E:4,F:5,G:7,A:9,B:11};
+ const pitch=notes[match[1].toUpperCase()]+(match[2]==='#'?1:match[2]==='b'?-1:0)+12*(Number(match[3])+1);
+ return Math.max(0,Math.min(127,pitch));
+}
