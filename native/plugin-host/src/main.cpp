@@ -16,6 +16,7 @@
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "pluginterfaces/vst/ivstcomponent.h"
+#include "pluginterfaces/vst/vstspeaker.h"
 #include "public.sdk/source/vst/utility/stringconvert.h"
 
 #ifdef CADENCE_HAS_AUDIO_UNIT
@@ -40,6 +41,7 @@ public:
     controller = nullptr;
     component = nullptr;
     provider = nullptr;
+    PluginContextFactory::instance().setPluginContext(nullptr);
     module = nullptr;
     openedPath.clear();
     openedName.clear();
@@ -80,6 +82,7 @@ public:
     for (const auto& info : factory.classInfos()) {
       if (info.category() != kVstAudioEffectClass) continue;
       if (!wantedClassId.empty() && info.ID().toString() != wantedClassId) continue;
+      PluginContextFactory::instance().setPluginContext(gHostContext);
       provider = owned(new PlugProvider(factory, info, true));
       openedName = info.name();
       found = true;
@@ -95,10 +98,38 @@ public:
 
     const int32 inputs = component->getBusCount(kAudio, kInput);
     const int32 outputs = component->getBusCount(kAudio, kOutput);
-    for (int32 i = 0; i < inputs; ++i) component->activateBus(kAudio, kInput, i, true);
-    for (int32 i = 0; i < outputs; ++i) component->activateBus(kAudio, kOutput, i, true);
+    if (inputs != 1 || outputs != 1)
+      throw std::runtime_error("This initial host supports VST3 effects with one main input and output bus.");
 
-    processData.prepare(*component, kMaxBlock, kSample32);
+    BusInfo inputInfo{}, outputInfo{};
+    if (component->getBusInfo(kAudio, kInput, 0, inputInfo) != kResultTrue ||
+        component->getBusInfo(kAudio, kOutput, 0, outputInfo) != kResultTrue ||
+        inputInfo.busType != kMain || outputInfo.busType != kMain)
+      throw std::runtime_error("The VST3 plug-in does not expose a compatible main audio bus.");
+
+    if (processor->canProcessSampleSize(kSample32) != kResultTrue)
+      throw std::runtime_error("The VST3 plug-in does not support 32-bit float processing.");
+
+    SpeakerArrangement inputArrangement = SpeakerArr::kStereo;
+    SpeakerArrangement outputArrangement = SpeakerArr::kStereo;
+    if (processor->setBusArrangements(&inputArrangement, 1, &outputArrangement, 1) != kResultTrue)
+      throw std::runtime_error("The VST3 plug-in rejected stereo input/output bus negotiation.");
+    SpeakerArrangement negotiatedInput = SpeakerArr::kEmpty;
+    SpeakerArrangement negotiatedOutput = SpeakerArr::kEmpty;
+    if (processor->getBusArrangement(kInput, 0, negotiatedInput) != kResultTrue ||
+        processor->getBusArrangement(kOutput, 0, negotiatedOutput) != kResultTrue ||
+        negotiatedInput != SpeakerArr::kStereo || negotiatedOutput != SpeakerArr::kStereo)
+      throw std::runtime_error("The VST3 plug-in did not retain the requested stereo bus layout.");
+
+    if (!processData.prepare(*component, kMaxBlock, kSample32) ||
+        processData.numInputs != 1 || processData.numOutputs != 1 ||
+        processData.inputs[0].numChannels != 2 || processData.outputs[0].numChannels != 2)
+      throw std::runtime_error("Could not prepare a stereo VST3 host processing buffer.");
+
+    if (component->activateBus(kAudio, kInput, 0, true) != kResultTrue ||
+        component->activateBus(kAudio, kOutput, 0, true) != kResultTrue)
+      throw std::runtime_error("The VST3 plug-in could not activate its main audio buses.");
+
     processData.processMode = kRealtime;
     processData.symbolicSampleSize = kSample32;
     processData.inputEvents = &events;
@@ -210,6 +241,8 @@ public:
         processData.setChannelBuffer(kInput, 0, ch, silence.data());
 
       processData.numSamples = static_cast<int32>(count);
+      processData.inputs[0].silenceFlags = 0;
+      processData.outputs[0].silenceFlags = 0;
       processContext.continousTimeSamples = samplePosition;
       processContext.projectTimeSamples = samplePosition;
       if (processor->process(processData) != kResultOk)
