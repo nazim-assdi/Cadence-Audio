@@ -130,7 +130,7 @@ public:
         component->activateBus(kAudio, kOutput, 0, true) != kResultTrue)
       throw std::runtime_error("The VST3 plug-in could not activate its main audio buses.");
 
-    processData.processMode = kRealtime;
+    processData.processMode = kOffline;
     processData.symbolicSampleSize = kSample32;
     processData.inputEvents = &events;
     processData.inputParameterChanges = &inputChanges;
@@ -145,7 +145,7 @@ public:
     processContext.state = ProcessContext::kTempoValid | ProcessContext::kTimeSigValid;
 
     ProcessSetup setup{};
-    setup.processMode = kRealtime;
+    setup.processMode = kOffline;
     setup.symbolicSampleSize = kSample32;
     setup.maxSamplesPerBlock = kMaxBlock;
     setup.sampleRate = kSampleRate;

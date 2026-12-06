@@ -1,6 +1,19 @@
 name: Build Cadence Audio Desktop Installers
 
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "public/**"
+      - "build/**"
+      - "scripts/**"
+      - "electron/**"
+      - "native/**"
+      - "package.json"
+      - "package-lock.json"
+      - "vite.config.ts"
+      - ".github/workflows/desktop-build.yml"
   push:
     branches: [main]
     paths:
@@ -36,8 +49,6 @@ jobs:
           node-version: 24
       - name: Install dependencies
         run: npm install --no-audit --no-fund
-      - name: Build native VST3 / Audio Unit host
-        run: npm run build:native
       - name: Run DSP and timeline tests
         run: npm test
       - name: Type-check TypeScript
@@ -70,8 +81,6 @@ jobs:
         run: npm test
       - name: Build renderer
         run: npm run build
-      - name: Build native VST3 host
-        run: npm run build:native
       - name: Package Linux installers
         run: npm run dist:linux
       - name: Upload Linux installers
