@@ -34,7 +34,14 @@ export function isDawProject(value: unknown): value is DawProject {
     );
     const midiClipsValid=track.midiClips===undefined||(Array.isArray(track.midiClips)&&track.midiClips.every((clip)=>
       isRecord(clip)&&typeof clip.id==='string'&&typeof clip.startBeat==='number'&&Array.isArray(clip.notes)&&
-      clip.notes.every((note)=>isRecord(note)&&typeof note.pitch==='number'&&typeof note.startBeat==='number'&&typeof note.durationBeats==='number'&&typeof note.velocity==='number')
+      clip.notes.every((note)=>isRecord(note)&&typeof note.pitch==='number'&&typeof note.startBeat==='number'&&typeof note.durationBeats==='number'&&typeof note.velocity==='number')&&
+      (clip.controllerEvents===undefined||(Array.isArray(clip.controllerEvents)&&clip.controllerEvents.every((event)=>
+        isRecord(event)&&typeof event.id==='string'&&
+        ['controlChange','pitchBend','channelPressure','polyPressure','programChange'].includes(String(event.type))&&
+        typeof event.startBeat==='number'&&typeof event.channel==='number'&&typeof event.value==='number'&&
+        (event.controller===undefined||typeof event.controller==='number')&&
+        (event.pitch===undefined||typeof event.pitch==='number')
+      )))
     ));
     const instrument=isRecord(track.instrument)?track.instrument:null;
     const zones=instrument?.sampleZones;
