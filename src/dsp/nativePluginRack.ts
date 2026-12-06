@@ -92,8 +92,10 @@ export function buildNativeMidiRenderPlan(
   for(const clip of clips){
     for(const event of clip.controllerEvents??[]){
       if(!Number.isFinite(event.startBeat)||event.startBeat<0||!Number.isFinite(event.value))continue;
-      const sampleOffset=Math.round((clip.startBeat+event.startBeat)*secondsPerBeat*sampleRate);
+      const controllerSec=(clip.startBeat+event.startBeat)*secondsPerBeat;
+      const sampleOffset=Math.round(controllerSec*sampleRate);
       if(sampleOffset<0)continue;
+      lastNoteEndSec=Math.max(lastNoteEndSec,controllerSec);
       events.push({
         type:event.type,pitch:Math.max(0,Math.min(127,Math.round(event.pitch??60))),
         velocity:Math.max(0,Math.min(1,event.value)),channel:Math.max(0,Math.min(15,Math.round(event.channel))),

@@ -59,10 +59,10 @@ import {buildNativeMidiRenderPlan} from './nativePluginRack';
 test('Piano Roll clips become correctly ordered VST3 MIDI note-on/off sample events',()=>{
  const plan=buildNativeMidiRenderPlan([
   {startBeat:0,notes:[
-   {pitch:60,startBeat:0,durationBeats:1,velocity:.5},
-   {pitch:64,startBeat:1,durationBeats:.5,velocity:127},
+   {id:'n60',pitch:60,startBeat:0,durationBeats:1,velocity:.5},
+   {id:'n64',pitch:64,startBeat:1,durationBeats:.5,velocity:127},
   ]},
-  {startBeat:4,notes:[{pitch:67,startBeat:.25,durationBeats:.25,velocity:.75}]},
+  {startBeat:4,notes:[{id:'n67',pitch:67,startBeat:.25,durationBeats:.25,velocity:.75}]},
  ],120,48000,.25);
  assert.deepEqual(plan.events,[
   {type:'noteOn',pitch:60,velocity:.5,channel:0,noteId:1,sampleOffset:0},
@@ -77,9 +77,9 @@ test('Piano Roll clips become correctly ordered VST3 MIDI note-on/off sample eve
 });
 test('native MIDI render planner clamps extreme velocity and ignores invalid/negative events',()=>{
  const plan=buildNativeMidiRenderPlan([{startBeat:0,notes:[
-  {pitch:140,startBeat:-1,durationBeats:1,velocity:2},
-  {pitch:61,startBeat:0,durationBeats:1,velocity:128},
-  {pitch:62,startBeat:0,durationBeats:0,velocity:.4},
+  {id:'invalid',pitch:140,startBeat:-1,durationBeats:1,velocity:2},
+  {id:'n61',pitch:61,startBeat:0,durationBeats:1,velocity:128},
+  {id:'n62',pitch:62,startBeat:0,durationBeats:0,velocity:.4},
  ]}],120,48000);
  assert.equal(plan.events.length,2);
  assert.equal(plan.events[0].pitch,61);
@@ -88,7 +88,7 @@ test('native MIDI render planner clamps extreme velocity and ignores invalid/neg
 
 test('native MIDI schedule retains controller, pitch bend, aftertouch and program events',()=>{
  const plan=buildNativeMidiRenderPlan([{
-  startBeat:0,notes:[{pitch:60,startBeat:0,durationBeats:1,velocity:.8}],
+  startBeat:0,notes:[{id:'n60',pitch:60,startBeat:0,durationBeats:1,velocity:.8}],
   controllerEvents:[
    {id:'cc',type:'controlChange',startBeat:.25,channel:1,controller:74,value:.6},
    {id:'bend',type:'pitchBend',startBeat:.5,channel:1,value:.75},

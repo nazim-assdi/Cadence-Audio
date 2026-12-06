@@ -78,12 +78,17 @@ public:
   void close() {
     if (processor) processor->setProcessing(false);
     if (component) component->setActive(false);
+    processData.unprepare();
+    pendingParameters.clear();
+    midiMapping = nullptr;
     processor = nullptr;
     controller = nullptr;
     component = nullptr;
     provider = nullptr;
     PluginContextFactory::instance().setPluginContext(nullptr);
     module = nullptr;
+    instrumentMode = false;
+    samplePosition = 0;
     openedPath.clear();
     openedName.clear();
   }
@@ -557,6 +562,7 @@ private:
   IPtr<PlugProvider> provider;
   IPtr<IComponent> component;
   IPtr<IEditController> controller;
+  FUnknownPtr<IMidiMapping> midiMapping;
   FUnknownPtr<IAudioProcessor> processor;
   HostProcessData processData;
   EventList events;
