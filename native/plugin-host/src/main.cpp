@@ -467,6 +467,8 @@ json dispatch(std::map<std::string, std::unique_ptr<Vst3Instance>>& instances,
   if (command == "scan-au") return {{"plugins", cadenceScanAudioUnits()}};
   if (command == "open-au") return cadenceOpenAudioUnit(request);
   if (command == "close-au") { cadenceCloseAudioUnit(); return {{"closed", true}}; }
+  if (command == "get-au-state") return cadenceGetAudioUnitState();
+  if (command == "set-au-state") return cadenceSetAudioUnitState(request);
   if (command == "set-au-parameter")
     return cadenceSetAudioUnitParameter(request.at("id").get<uint32_t>(), request.at("value").get<float>());
   if (command == "process-au") return cadenceProcessAudioUnit(request);
