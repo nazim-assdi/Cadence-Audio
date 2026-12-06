@@ -43,3 +43,51 @@ export function compensatePluginLatency(
     right:right.slice(latency,commonLength),
   };
 }
+
+
+export interface NativeMidiEvent {
+  type:'noteOn'|'noteOff';
+  pitch:number;
+  velocity:number;
+  channel:number;
+  noteId:number;
+  sampleOffset:number;
+}
+export interface NativeMidiRenderPlan {
+  events:NativeMidiEvent[];
+  frames:number;
+  durationSec:number;
+}
+
+/** Convert persisted Piano Roll clips into ordered VST3 note events and render length. */
+export function buildNativeMidiRenderPlan(
+  clips:Array<{startBeat:number;notes:Array<{pitch:number;startBeat:number;durationBeats:number;velocity:number}>}>,
+  bpm:number,
+  sampleRate:number,
+  tailGuardSec=.25
+):NativeMidiRenderPlan{
+  const safeBpm=Math.max(20,Math.min(300,Number.isFinite(bpm)?bpm:120));
+  if(!Number.isFinite(sampleRate)||sampleRate<=0)return {events:[],frames:0,durationSec:0};
+  const secondsPerBeat=60/safeBpm;
+  const events:NativeMidiEvent[]=[];
+  let lastNoteEndSec=0;
+  let noteId=1;
+  for(const clip of clips){
+    if(!Number.isFinite(clip.startBeat)||!Array.isArray(clip.notes))continue;
+    for(const note of clip.notes){
+      if(!Number.isFinite(note.startBeat)||!Number.isFinite(note.durationBeats)||note.durationBeats<=0)continue;
+      const startSec=(clip.startBeat+note.startBeat)*secondsPerBeat;
+      const endSec=startSec+note.durationBeats*secondsPerBeat;
+      if(!Number.isFinite(startSec)||!Number.isFinite(endSec)||startSec<0)continue;
+      const pitch=Math.max(0,Math.min(127,Math.round(note.pitch)));
+      const velocity=Math.max(0,Math.min(1,note.velocity>1?note.velocity/127:note.velocity));
+      const id=noteId++;
+      events.push({type:'noteOn',pitch,velocity,channel:0,noteId:id,sampleOffset:Math.round(startSec*sampleRate)});
+      events.push({type:'noteOff',pitch,velocity:0,channel:0,noteId:id,sampleOffset:Math.round(endSec*sampleRate)});
+      lastNoteEndSec=Math.max(lastNoteEndSec,endSec);
+    }
+  }
+  events.sort((a,b)=>a.sampleOffset-b.sampleOffset||(a.type==='noteOff'?-1:1));
+  const durationSec=lastNoteEndSec>0?lastNoteEndSec+Math.max(0,tailGuardSec):0;
+  return {events,frames:Math.max(0,Math.ceil(durationSec*sampleRate)),durationSec};
+}
