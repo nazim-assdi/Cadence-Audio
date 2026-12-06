@@ -1,3 +1,4 @@
+// Internal regression coverage only. This is not an independent standards-conformance test.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {applyHighQualityMasterPass,calculateTruePeakDb} from './dynamicsAndMeters';
