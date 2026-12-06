@@ -14,8 +14,14 @@ export function selectMidiSampleZone(zones:MidiSampleZone[],pitch:number,velocit
  const safePitch=Math.max(0,Math.min(127,Math.round(pitch)));
  const safeVelocity=Math.max(0,Math.min(1,Number.isFinite(velocity)?velocity:1));
  const keyMatches=zones.filter(zone=>safePitch>=zone.lowNote&&safePitch<=zone.highNote);
- const match=keyMatches.find(zone=>safeVelocity>=(zone.lowVelocity??0)&&safeVelocity<=(zone.highVelocity??1));
- if(match)return match;
+ const velocityMatches=keyMatches.filter(zone=>safeVelocity>=(zone.lowVelocity??0)&&safeVelocity<=(zone.highVelocity??1));
+ if(velocityMatches.length){
+  return velocityMatches.reduce((best,zone)=>{
+   const width=(zone.highVelocity??1)-(zone.lowVelocity??0);
+   const bestWidth=(best.highVelocity??1)-(best.lowVelocity??0);
+   return width<bestWidth?zone:best;
+  });
+ }
  const candidates=keyMatches.length?keyMatches:zones;
  return candidates.reduce((best,zone)=>{
   const score=Math.abs(zone.rootNote-safePitch)+Math.abs(((zone.lowVelocity??0)+(zone.highVelocity??1))/2-safeVelocity)*24;
