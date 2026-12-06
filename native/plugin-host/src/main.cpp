@@ -138,40 +138,53 @@ public:
 
     const int32 inputs = component->getBusCount(kAudio, kInput);
     const int32 outputs = component->getBusCount(kAudio, kOutput);
-    if (inputs != 1 || outputs != 1)
-      throw std::runtime_error("This initial host supports VST3 effects with one main input and output bus.");
+    if ((inputs != 0 && inputs != 1) || outputs != 1)
+      throw std::runtime_error("This host supports one stereo output bus and either zero (instrument) or one (effect) main input bus.");
+    instrumentMode = inputs == 0;
 
-    BusInfo inputInfo{}, outputInfo{};
-    if (component->getBusInfo(kAudio, kInput, 0, inputInfo) != kResultTrue ||
-        component->getBusInfo(kAudio, kOutput, 0, outputInfo) != kResultTrue ||
-        inputInfo.busType != kMain || outputInfo.busType != kMain)
-      throw std::runtime_error("The VST3 plug-in does not expose a compatible main audio bus.");
+    BusInfo outputInfo{};
+    if (component->getBusInfo(kAudio, kOutput, 0, outputInfo) != kResultTrue || outputInfo.busType != kMain)
+      throw std::runtime_error("The VST3 plug-in does not expose a compatible main output bus.");
+    BusInfo inputInfo{};
+    if (!instrumentMode &&
+        (component->getBusInfo(kAudio, kInput, 0, inputInfo) != kResultTrue || inputInfo.busType != kMain))
+      throw std::runtime_error("The VST3 effect does not expose a compatible main input bus.");
 
     if (processor->canProcessSampleSize(kSample32) != kResultTrue)
       throw std::runtime_error("The VST3 plug-in does not support 32-bit float processing.");
 
     SpeakerArrangement inputArrangement = SpeakerArr::kStereo;
     SpeakerArrangement outputArrangement = SpeakerArr::kStereo;
-    if (processor->setBusArrangements(&inputArrangement, 1, &outputArrangement, 1) != kResultTrue)
-      throw std::runtime_error("The VST3 plug-in rejected stereo input/output bus negotiation.");
-    SpeakerArrangement negotiatedInput = SpeakerArr::kEmpty;
+    const auto arrangementResult = instrumentMode
+      ? processor->setBusArrangements(nullptr, 0, &outputArrangement, 1)
+      : processor->setBusArrangements(&inputArrangement, 1, &outputArrangement, 1);
+    if (arrangementResult != kResultTrue)
+      throw std::runtime_error("The VST3 plug-in rejected the requested stereo bus arrangement.");
     SpeakerArrangement negotiatedOutput = SpeakerArr::kEmpty;
-    if (processor->getBusArrangement(kInput, 0, negotiatedInput) != kResultTrue ||
-        processor->getBusArrangement(kOutput, 0, negotiatedOutput) != kResultTrue ||
-        negotiatedInput != SpeakerArr::kStereo || negotiatedOutput != SpeakerArr::kStereo)
-      throw std::runtime_error("The VST3 plug-in did not retain the requested stereo bus layout.");
+    if (processor->getBusArrangement(kOutput, 0, negotiatedOutput) != kResultTrue ||
+        negotiatedOutput != SpeakerArr::kStereo)
+      throw std::runtime_error("The VST3 plug-in did not retain the requested stereo output layout.");
+    if (!instrumentMode) {
+      SpeakerArrangement negotiatedInput = SpeakerArr::kEmpty;
+      if (processor->getBusArrangement(kInput, 0, negotiatedInput) != kResultTrue ||
+          negotiatedInput != SpeakerArr::kStereo)
+        throw std::runtime_error("The VST3 effect did not retain the requested stereo input layout.");
+    }
 
     if (!processData.prepare(*component, kMaxBlock, kSample32) ||
-        processData.numInputs != 1 || processData.numOutputs != 1 ||
-        processData.inputs[0].numChannels != 2 || processData.outputs[0].numChannels != 2)
-      throw std::runtime_error("Could not prepare a stereo VST3 host processing buffer.");
+        processData.numInputs != inputs || processData.numOutputs != 1 ||
+        (!instrumentMode && processData.inputs[0].numChannels != 2) ||
+        processData.outputs[0].numChannels != 2)
+      throw std::runtime_error("Could not prepare the VST3 stereo processing buffers.");
 
-    if (component->activateBus(kAudio, kInput, 0, true) != kResultTrue ||
+    if ((!instrumentMode && component->activateBus(kAudio, kInput, 0, true) != kResultTrue) ||
         component->activateBus(kAudio, kOutput, 0, true) != kResultTrue)
       throw std::runtime_error("The VST3 plug-in could not activate its main audio buses.");
     const int32 eventInputs = component->getBusCount(kEvent, kInput);
     for (int32 i = 0; i < eventInputs; ++i)
       component->activateBus(kEvent, kInput, i, true);
+    if (instrumentMode && eventInputs < 1)
+      throw std::runtime_error("This VST3 instrument exposes no MIDI/event input bus.");
 
     processData.processMode = kOffline;
     processData.symbolicSampleSize = kSample32;
@@ -208,6 +221,7 @@ public:
     const uint32_t tail = processor ? processor->getTailSamples() : kNoTail;
     json result{
       {"format", "VST3"},
+      {"instrument", instrumentMode},
       {"latencySamples", latency},
       {"tailSamples", tail},
       {"tailInfinite", tail == kInfiniteTail},
@@ -263,6 +277,92 @@ public:
     return {{"id", id}, {"value", controller->getParamNormalized(id)}};
   }
 
+  json processMidi(const json& request) {
+    if (!processor || !component || !instrumentMode)
+      throw std::runtime_error("The loaded VST3 instance is not a MIDI instrument.");
+    const size_t frames = request.at("frames").get<size_t>();
+    if (!frames || frames > static_cast<size_t>(kSampleRate))
+      throw std::runtime_error("A MIDI instrument render request must contain 1..48000 frames.");
+    const auto sourceEvents = request.value("events", json::array());
+    json outputLeft = json::array(), outputRight = json::array();
+    const double bpm = std::clamp(request.value("bpm", 120.0), 20.0, 300.0);
+    processContext.tempo = bpm;
+    for (size_t offset = 0; offset < frames; offset += kMaxBlock) {
+      const size_t count = std::min(static_cast<size_t>(kMaxBlock), frames - offset);
+      events.clear();
+      inputChanges.clearQueue();
+      for (const auto& midi : sourceEvents) {
+        const auto absoluteOffset = midi.value("sampleOffset", static_cast<int64_t>(-1));
+        if (absoluteOffset < static_cast<int64_t>(offset) ||
+            absoluteOffset >= static_cast<int64_t>(offset + count)) continue;
+        Event event{};
+        event.sampleOffset = static_cast<int32>(absoluteOffset - static_cast<int64_t>(offset));
+        const auto eventType = midi.value("type", std::string("noteOn"));
+        const auto pitch = static_cast<int16>(std::clamp(midi.value("pitch", 60), 0, 127));
+        const auto channel = static_cast<int16>(std::clamp(midi.value("channel", 0), 0, 15));
+        const auto velocity = static_cast<float>(std::clamp(midi.value("velocity", 1.0), 0.0, 1.0));
+        const auto noteId = midi.value("noteId", static_cast<int32>(pitch));
+        if (eventType == "noteOff") {
+          event.type = Event::kNoteOffEvent;
+          event.noteOff.channel = channel;
+          event.noteOff.pitch = pitch;
+          event.noteOff.velocity = velocity;
+          event.noteOff.noteId = noteId;
+        } else {
+          event.type = Event::kNoteOnEvent;
+          event.noteOn.channel = channel;
+          event.noteOn.pitch = pitch;
+          event.noteOn.velocity = velocity;
+          event.noteOn.tuning = 0.0f;
+          event.noteOn.noteId = noteId;
+        }
+        events.addEvent(event);
+      }
+      for (const auto& parameter : pendingParameters) {
+        int32 queueIndex = -1;
+        auto* queue = inputChanges.addParameterData(parameter.first, queueIndex);
+        if (queue) {
+          int32 pointIndex = 0;
+          queue->addPoint(0, parameter.second, pointIndex);
+        }
+      }
+      const auto automation = request.value("automation", json::array());
+      for (const auto& point : automation) {
+        const auto absoluteOffset = point.value("sampleOffset", static_cast<int64_t>(-1));
+        if (absoluteOffset < static_cast<int64_t>(offset) ||
+            absoluteOffset >= static_cast<int64_t>(offset + count)) continue;
+        int32 queueIndex = -1;
+        auto* queue = inputChanges.addParameterData(point.at("id").get<ParamID>(), queueIndex);
+        if (queue) {
+          int32 pointIndex = 0;
+          queue->addPoint(static_cast<int32>(absoluteOffset - static_cast<int64_t>(offset)),
+            std::clamp(point.at("value").get<double>(), 0.0, 1.0), pointIndex);
+        }
+      }
+      processData.numSamples = static_cast<int32>(count);
+      processData.outputs[0].silenceFlags = 0;
+      processContext.continousTimeSamples = samplePosition;
+      processContext.projectTimeSamples = samplePosition;
+      if (processor->process(processData) != kResultOk)
+        throw std::runtime_error("VST3 instrument process failed.");
+      samplePosition += static_cast<int64>(count);
+      auto* outLeft = processData.outputs[0].channelBuffers32[0];
+      auto* outRight = processData.outputs[0].channelBuffers32[1];
+      for (size_t i = 0; i < count; ++i) {
+        outputLeft.push_back(outLeft[i]);
+        outputRight.push_back(outRight[i]);
+      }
+      events.clear();
+      outputChanges.clearQueue();
+    }
+    pendingParameters.clear();
+    return {
+      {"left", outputLeft}, {"right", outputRight}, {"frames", frames},
+      {"latencySamples", processor->getLatencySamples()},
+      {"tailSamples", processor->getTailSamples()}
+    };
+  }
+
   json getState() {
     if (!component) throw std::runtime_error("No VST3 plug-in is open.");
     MemoryStream componentStream;
@@ -306,6 +406,7 @@ public:
 
   json process(const json& request) {
     if (!processor || !component) throw std::runtime_error("No VST3 plug-in is open.");
+    if (instrumentMode) throw std::runtime_error("This VST3 instance is an instrument; use render-midi-vst3 with MIDI events.");
     const auto& leftJson = request.at("left");
     const auto& rightJson = request.at("right");
     if (!leftJson.is_array() || !rightJson.is_array() || leftJson.size() != rightJson.size())
@@ -433,6 +534,7 @@ private:
   EventList events;
   ParameterChanges inputChanges, outputChanges;
   std::unordered_map<ParamID, ParamValue> pendingParameters;
+  bool instrumentMode = false;
   ProcessContext processContext{};
   std::string openedPath, openedName;
 };
@@ -473,6 +575,7 @@ json dispatch(std::map<std::string, std::unique_ptr<Vst3Instance>>& instances,
   if (command == "set-vst3-parameter")
     return host.setParameter(request.at("id").get<ParamID>(), request.at("value").get<double>());
   if (command == "process-vst3") return host.process(request);
+  if (command == "render-midi-vst3") return host.processMidi(request);
   throw std::runtime_error("Unknown native-host command: " + command);
 }
 
