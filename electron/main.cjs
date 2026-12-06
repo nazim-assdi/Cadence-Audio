@@ -167,7 +167,7 @@ ipcMain.handle('cadence:plugins:request', async (event, payload) => {
   const allowed = new Set([
     'scan-vst3', 'open-vst3', 'close-vst3', 'describe-vst3',
     'get-state-vst3', 'set-state-vst3',
-    'set-vst3-parameter', 'process-vst3',
+    'set-vst3-parameter', 'process-vst3', 'render-midi-vst3',
     'scan-au', 'open-au', 'close-au', 'get-au-state', 'set-au-state',
     'set-au-parameter', 'process-au',
   ]);

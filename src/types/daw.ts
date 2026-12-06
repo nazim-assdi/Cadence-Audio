@@ -485,6 +485,7 @@ export interface AutomationKeyframe {
 export interface NativePluginSlot {
   id: string;
   format: 'VST3' | 'AU';
+  role?: 'effect' | 'instrument';
   name: string;
   enabled: boolean;
   path?: string;
@@ -545,6 +546,8 @@ export interface Track {
   instrument?: MidiInstrumentState;
   /** Native VST3/AU audio-effect insert chain, serialized with the project. */
   nativePluginRack?: NativePluginSlot[];
+  /** Optional native VST3 instrument assigned to this MIDI track. */
+  nativeInstrument?: NativePluginSlot;
   fx: TrackFxState;
   /** Advanced FX parameter automation, stored as normalized 0..1 keyframes keyed by AdvancedFxState field. */
   fxAutomation?: Partial<Record<keyof AdvancedFxState, AutomationKeyframe[]>>;
