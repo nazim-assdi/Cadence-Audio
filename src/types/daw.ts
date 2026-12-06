@@ -4,7 +4,7 @@ export type EditTool = 'select' | 'split' | 'trim' | 'slip' | 'fade';
 
 export type GridSnap = 'bar' | 'beat' | '1/4' | '1/8' | '1/16' | 'off';
 
-export type WorkspaceView = 'arrange' | 'mixer' | 'fx' | 'midi' | 'generative' | 'record' | 'ecosystem';
+export type WorkspaceView = 'arrange' | 'mixer' | 'fx' | 'midi' | 'plugins' | 'generative' | 'record' | 'ecosystem';
 
 export type RecordInputMode = 'microphone' | 'internal-bus';
 export type RecordChannelMode = 'stereo' | 'mono-left' | 'mono-right';
