@@ -731,6 +731,8 @@ export default function App() {
         if(slot.format==='VST3'&&(slot.componentState||slot.controllerState)){
           await bridge.nativePluginRequest({command:'set-state-vst3',instanceId:slot.id,
             componentState:slot.componentState??'',controllerState:slot.controllerState??''});
+        }else if(slot.format==='AU'&&slot.componentState){
+          await bridge.nativePluginRequest({command:'set-au-state',state:slot.componentState});
         }
         for(const [id,value] of Object.entries(slot.parameters??{})){
           await bridge.nativePluginRequest({
