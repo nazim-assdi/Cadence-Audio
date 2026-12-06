@@ -19,7 +19,7 @@ import { createDefaultTrackFx, createInitialProject, normalizeProjectFx } from '
 import { audioEngine } from './engine/audioEngine';
 import { separateStemsMidSide } from './dsp/midSide';
 import { splitClipAtTime } from './engine/timelineMath';
-import { buildNativePluginAutomationEvents, compensatePluginLatency } from './dsp/nativePluginRack';
+import { buildNativePluginAutomationEvents, buildNativeMidiRenderPlan, compensatePluginLatency } from './dsp/nativePluginRack';
 import { scanProjectCopyright } from './dsp/fingerprintScanner';
 import { createProjectArchive, isDawProject, loadProjectArchive } from './dsp/projectArchive';
 import { generateMidiToVocalGuide, generatePromptAudioBuffer } from './engine/generativeAudio';
@@ -848,24 +848,10 @@ export default function App() {
 
     const nativeRate=48000;
     const secondsPerBeat=60/Math.max(20,Math.min(300,currentProject.bpm));
-    let lastNoteEndSec=0;
-    let noteCounter=1;
-    const events:Array<{type:'noteOn'|'noteOff';pitch:number;velocity:number;channel:number;noteId:number;sampleOffset:number}>=[];
-    for(const midiClip of midiClips){
-      for(const note of midiClip.notes){
-        const startSec=(midiClip.startBeat+note.startBeat)*secondsPerBeat;
-        const endSec=startSec+Math.max(.015625,note.durationBeats*secondsPerBeat);
-        if(!Number.isFinite(startSec)||!Number.isFinite(endSec)||startSec<0)continue;
-        const noteId=noteCounter++;
-        const velocity=Math.max(0,Math.min(1,note.velocity>1?note.velocity/127:note.velocity));
-        events.push({type:'noteOn',pitch:Math.max(0,Math.min(127,Math.round(note.pitch))),velocity,channel:0,noteId,sampleOffset:Math.round(startSec*nativeRate)});
-        events.push({type:'noteOff',pitch:Math.max(0,Math.min(127,Math.round(note.pitch))),velocity:0,channel:0,noteId,sampleOffset:Math.round(endSec*nativeRate)});
-        lastNoteEndSec=Math.max(lastNoteEndSec,endSec);
-      }
-    }
-    events.sort((a,b)=>a.sampleOffset-b.sampleOffset||(a.type==='noteOff'?-1:1));
-    if(!events.length)throw new Error('No valid MIDI note events were found.');
-    const frames=Math.max(1,Math.ceil((lastNoteEndSec+.25)*nativeRate));
+    const renderPlan=buildNativeMidiRenderPlan(target.midiClips??[],currentProject.bpm,nativeRate,.25);
+    const events=renderPlan.events;
+    const frames=renderPlan.frames;
+    if(!events.length||!frames)throw new Error('No valid MIDI note events were found.');
     if(frames>nativeRate*60*15)throw new Error('This MIDI arrangement exceeds the 15-minute native instrument render limit.');
     const automation=buildNativePluginAutomationEvents(slot.automation??{},0,frames/nativeRate,nativeRate);
     const bridgeSlotId=slot.id;

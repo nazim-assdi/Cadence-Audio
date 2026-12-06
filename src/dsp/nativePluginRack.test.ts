@@ -54,3 +54,34 @@ test('Cadence project validator preserves a correctly shaped native insert rack'
  project.tracks[0].nativePluginRack[0].format='VST2';
  assert.equal(isDawProject(project),false);
 });
+
+import {buildNativeMidiRenderPlan} from './nativePluginRack';
+test('Piano Roll clips become correctly ordered VST3 MIDI note-on/off sample events',()=>{
+ const plan=buildNativeMidiRenderPlan([
+  {startBeat:0,notes:[
+   {pitch:60,startBeat:0,durationBeats:1,velocity:.5},
+   {pitch:64,startBeat:1,durationBeats:.5,velocity:127},
+  ]},
+  {startBeat:4,notes:[{pitch:67,startBeat:.25,durationBeats:.25,velocity:.75}]},
+ ],120,48000,.25);
+ assert.deepEqual(plan.events,[
+  {type:'noteOn',pitch:60,velocity:.5,channel:0,noteId:1,sampleOffset:0},
+  {type:'noteOff',pitch:60,velocity:0,channel:0,noteId:1,sampleOffset:24000},
+  {type:'noteOn',pitch:64,velocity:1,channel:0,noteId:2,sampleOffset:24000},
+  {type:'noteOff',pitch:64,velocity:0,channel:0,noteId:2,sampleOffset:36000},
+  {type:'noteOn',pitch:67,velocity:.75,channel:0,noteId:3,sampleOffset:102000},
+  {type:'noteOff',pitch:67,velocity:0,channel:0,noteId:3,sampleOffset:108000},
+ ]);
+ assert.equal(plan.frames,120000);
+ assert.equal(plan.durationSec,2.5);
+});
+test('native MIDI render planner clamps extreme velocity and ignores invalid/negative events',()=>{
+ const plan=buildNativeMidiRenderPlan([{startBeat:0,notes:[
+  {pitch:140,startBeat:-1,durationBeats:1,velocity:2},
+  {pitch:61,startBeat:0,durationBeats:1,velocity:2},
+  {pitch:62,startBeat:0,durationBeats:0,velocity:.4},
+ ]}],120,48000);
+ assert.equal(plan.events.length,2);
+ assert.equal(plan.events[0].pitch,61);
+ assert.equal(plan.events[0].velocity,1);
+});
