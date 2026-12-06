@@ -400,13 +400,29 @@ private:
   std::string openedPath, openedName;
 };
 
-json dispatch(Vst3Instance& host, const json& request) {
+json dispatch(std::map<std::string, std::unique_ptr<Vst3Instance>>& instances,
+              Vst3Instance& scanner, const json& request) {
   const std::string command = request.value("command", "");
-  if (command == "scan-vst3") return {{"plugins", host.scan()}};
-  if (command == "open-vst3")
-    return host.open(request.at("path").get<std::string>(), request.value("classId", ""));
-  if (command == "close-vst3") { host.close(); return {{"closed", true}}; }
+  const std::string instanceId = request.value("instanceId", std::string("cadence-default"));
+  if (command == "scan-vst3") return {{"plugins", scanner.scan()}};
+  if (command == "open-vst3") {
+    auto instance = std::make_unique<Vst3Instance>();
+    auto result = instance->open(request.at("path").get<std::string>(), request.value("classId", ""));
+    instances[instanceId] = std::move(instance);
+    result["instanceId"] = instanceId;
+    return result;
+  }
+  if (command == "close-vst3") {
+    instances.erase(instanceId);
+    return {{"closed", true}, {"instanceId", instanceId}};
+  }
+  auto found = instances.find(instanceId);
+  if (found == instances.end())
+    throw std::runtime_error("VST3 instance is not loaded: " + instanceId);
+  auto& host = *found->second;
   if (command == "describe-vst3") return host.describe();
+  if (command == "get-state-vst3") return host.getState();
+  if (command == "set-state-vst3") return host.setState(request);
   if (command == "set-vst3-parameter")
     return host.setParameter(request.at("id").get<ParamID>(), request.at("value").get<double>());
   if (command == "process-vst3") return host.process(request);
@@ -420,17 +436,17 @@ json dispatch(Vst3Instance& host, const json& request) {
 #endif
   throw std::runtime_error("Unknown native-host command: " + command);
 }
-}
 
 int main() {
   PlugProvider::setErrorStream(&std::cerr);
-  Vst3Instance host;
+  Vst3Instance scanner;
+  std::map<std::string, std::unique_ptr<Vst3Instance>> instances;
   std::string line;
   while (std::getline(std::cin, line)) {
     try {
       const auto request = json::parse(line);
       const auto id = request.value("id", json(nullptr));
-      json response{{"id", id}, {"ok", true}, {"result", dispatch(host, request)}};
+      json response{{"id", id}, {"ok", true}, {"result", dispatch(instances, scanner, request)}};
       std::cout << response.dump() << std::endl;
     } catch (const std::exception& error) {
       json response{{"ok", false}, {"error", error.what()}};
@@ -438,7 +454,7 @@ int main() {
       std::cout << response.dump() << std::endl;
     }
   }
-  host.close();
+  instances.clear();
 #ifdef CADENCE_HAS_AUDIO_UNIT
   cadenceCloseAudioUnit();
 #endif
