@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-if(APPLE)
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
   project(CadenceNativePluginHost LANGUAGES C CXX OBJCXX)
 else()
   project(CadenceNativePluginHost LANGUAGES C CXX)
