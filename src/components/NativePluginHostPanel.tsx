@@ -62,6 +62,8 @@ export function NativePluginHostPanel({rack,playheadSec,onRackChange,onProcessAu
    if(slot.format==='VST3'&&(slot.componentState||slot.controllerState)){
     await bridge.nativePluginRequest({command:'set-state-vst3',instanceId:slot.id,
       componentState:slot.componentState??'',controllerState:slot.controllerState??''});
+   }else if(slot.format==='AU'&&slot.componentState){
+    await bridge.nativePluginRequest({command:'set-au-state',state:slot.componentState});
    }
    for(const [id,value] of Object.entries(slot.parameters??{})){
     await bridge.nativePluginRequest({command:commandFor(slot,'parameter'),instanceId:slot.id,id:Number(id),value});
@@ -86,7 +88,12 @@ export function NativePluginHostPanel({rack,playheadSec,onRackChange,onProcessAu
     :{type:plugin.type,subtype:plugin.subtype,manufacturer:plugin.manufacturer};
    const result=await bridge.nativePluginRequest({command:commandFor(slot,'open'),...args});
    let state:{componentState?:string;controllerState?:string}={};
-   if(plugin.format==='VST3')state=await bridge.nativePluginRequest({command:'get-state-vst3',instanceId:id});
+   if(plugin.format==='VST3'){
+    state=await bridge.nativePluginRequest({command:'get-state-vst3',instanceId:id});
+   }else{
+    const auState=await bridge.nativePluginRequest({command:'get-au-state'});
+    if(auState?.available&&auState.state)state.componentState=auState.state;
+   }
    const initialParameters=Object.fromEntries((result?.parameters??[]).map((parameter:Parameter)=>[String(parameter.id),parameter.value]));
    const added:NativePluginSlot={...slot,...state,parameters:initialParameters,
     latencySamples:result?.latencySamples??0,tailSamples:result?.tailSamples??0};
@@ -124,16 +131,23 @@ export function NativePluginHostPanel({rack,playheadSec,onRackChange,onProcessAu
   }catch(error){setStatus(error instanceof Error?error.message:'Plug-in parameter update failed.');}
  };
  const savePluginState=async()=>{
-  if(!activeSlot||activeSlot.format!=='VST3'||!bridge?.nativePluginRequest)return;
+  if(!activeSlot||!bridge?.nativePluginRequest)return;
   try{
-   const state=await bridge.nativePluginRequest({command:'get-state-vst3',instanceId:activeSlot.id});
-   patchSlot(activeSlot.id,{componentState:state.componentState,controllerState:state.controllerState,
-    latencySamples:state.latencySamples??activeSlot.latencySamples,tailSamples:state.tailSamples??activeSlot.tailSamples});
-   setStatus('VST3 component/controller state saved into the Cadence project.');
+   if(activeSlot.format==='VST3'){
+    const state=await bridge.nativePluginRequest({command:'get-state-vst3',instanceId:activeSlot.id});
+    patchSlot(activeSlot.id,{componentState:state.componentState,controllerState:state.controllerState,
+     latencySamples:state.latencySamples??activeSlot.latencySamples,tailSamples:state.tailSamples??activeSlot.tailSamples});
+   }else{
+    const state=await bridge.nativePluginRequest({command:'get-au-state'});
+    if(!state?.available||!state.state)throw new Error('This Audio Unit does not expose a class-info state property.');
+    patchSlot(activeSlot.id,{componentState:state.state});
+   }
+   setStatus('Native plug-in state saved into the Cadence project.');
   }catch(error){setStatus(error instanceof Error?error.message:'Could not save plug-in state.');}
  };
  const addAutomationPoint=(parameter:Parameter)=>{
   if(!activeSlot)return;
+  if(activeSlot.format==='AU'){setStatus('Sample-accurate parameter automation is available for VST3 slots only in this host stage.');return;}
   const key=String(parameter.id);
   const points=[...(activeSlot.automation?.[key]??[]),{
    id:'native-auto-'+Date.now(),timeSec:Math.max(0,playheadSec),value:Math.max(0,Math.min(1,parameter.value))
@@ -203,7 +217,7 @@ export function NativePluginHostPanel({rack,playheadSec,onRackChange,onProcessAu
       <div className="mb-3 flex items-center justify-between gap-2">
        <div className="flex min-w-0 items-center gap-2"><SlidersHorizontal className="h-4 w-4 text-[#D09A64]"/><div className="min-w-0"><p className="studio-eyebrow">PLUGIN INSTANCE</p><h2 className="mt-1 truncate text-sm font-semibold">{activeSlot?.name||'Choose a rack slot'}</h2></div></div>
        {activeSlot&&<div className="flex items-center gap-1">
-        {activeSlot.format==='VST3'&&<button type="button" onClick={()=>void savePluginState()} title="Save component and controller state" className="rounded-lg border border-white/10 p-2 text-[#B8B7AA]"><Save className="h-4 w-4"/></button>}
+        <button type="button" onClick={()=>void savePluginState()} title="Save native plug-in state" className="rounded-lg border border-white/10 p-2 text-[#B8B7AA]"><Save className="h-4 w-4"/></button>
         <button type="button" onClick={()=>void closeActive()} title="Unload native instance" className="rounded-lg border border-white/10 p-2 text-[#B8B7AA]"><Unplug className="h-4 w-4"/></button>
        </div>}
       </div>
