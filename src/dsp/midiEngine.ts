@@ -26,7 +26,7 @@ export function selectMidiSampleZone(zones:MidiSampleZone[],pitch:number,velocit
 /** Stateful round-robin selector. Each key/velocity split advances independently. */
 export class MidiSampleRoundRobin {
  private cursors=new Map<string,number>();
- select(zones:MidiSampleZone[],pitch:number,velocity=1):MidiSampleZone|undefined {
+ select(zones:MidiSampleZone[],pitch:number,velocity=1,scope=''):MidiSampleZone|undefined {
   const selected=selectMidiSampleZone(zones,pitch,velocity);
   if(!selected?.roundRobinGroup)return selected;
   const group=selected.roundRobinGroup;
@@ -34,13 +34,13 @@ export class MidiSampleRoundRobin {
    velocity>=(zone.lowVelocity??0)&&velocity<=(zone.highVelocity??1))
    .sort((a,b)=>(a.roundRobinOrder??0)-(b.roundRobinOrder??0)||a.id.localeCompare(b.id));
   if(matching.length<2)return selected;
-  const key=group+'|'+selected.lowNote+'-'+selected.highNote+'|'+(selected.lowVelocity??0)+'-'+(selected.highVelocity??1);
+  const key=scope+'|'+group+'|'+selected.lowNote+'-'+selected.highNote+'|'+(selected.lowVelocity??0)+'-'+(selected.highVelocity??1);
   const cursor=this.cursors.get(key)??0;this.cursors.set(key,cursor+1);
   return matching[cursor%matching.length];
  }
  reset(group?:string){
   if(!group)this.cursors.clear();
-  else for(const key of this.cursors.keys())if(key.startsWith(group+'|'))this.cursors.delete(key);
+  else for(const key of this.cursors.keys())if(key.startsWith(group+'|')||key.includes('|'+group+'|'))this.cursors.delete(key);
  }
 }
 

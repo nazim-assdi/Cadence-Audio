@@ -58,8 +58,8 @@ function scheduleMidiVoice(ctx:BaseAudioContext,destination:AudioNode,pitch:numb
 }
 
 
-function resolveMidiSample(instrument:MidiInstrumentState,pitch:number,sources:Record<string,AudioBuffer>,velocity=1,roundRobin?:MidiSampleRoundRobin):{buffer:AudioBuffer|undefined;instrument:MidiInstrumentState}{
- const zone=roundRobin?roundRobin.select(instrument.sampleZones??[],pitch,velocity):selectMidiSampleZone(instrument.sampleZones??[],pitch,velocity);
+function resolveMidiSample(instrument:MidiInstrumentState,pitch:number,sources:Record<string,AudioBuffer>,velocity=1,roundRobin?:MidiSampleRoundRobin,scope=''): {buffer:AudioBuffer|undefined;instrument:MidiInstrumentState}{
+ const zone=roundRobin?roundRobin.select(instrument.sampleZones??[],pitch,velocity,scope):selectMidiSampleZone(instrument.sampleZones??[],pitch,velocity);
  const sourceId=zone?.sourceId??instrument.sampleSourceId;
  return {buffer:sourceId?sources[sourceId]:undefined,instrument:zone?{...instrument,sampleRootNote:zone.rootNote,sampleLoop:zone.loop}:instrument};
 }
@@ -1016,7 +1016,7 @@ export class StudioAudioEngine {
         const elapsed=Math.max(0,startTimeSec-noteStart);
         const when=ctx.currentTime+Math.max(0,noteStart-startTimeSec);
         const instrument=track.instrument??DEFAULT_MIDI_INSTRUMENT;
-        const resolved=resolveMidiSample(instrument,note.pitch,this.sources,note.velocity,this.midiSampleRoundRobin);
+        const resolved=resolveMidiSample(instrument,note.pitch,this.sources,note.velocity,this.midiSampleRoundRobin,track.id);
         this.activeMidiVoices.push(resolved.buffer
           ? scheduleMidiSampleVoice(ctx,nodes.inputGain,resolved.buffer,note.pitch,when,noteDuration,note.velocity,resolved.instrument)
           : scheduleMidiVoice(ctx,nodes.inputGain,note.pitch,when,noteDuration,note.velocity,instrument,elapsed));
@@ -1097,7 +1097,7 @@ export class StudioAudioEngine {
     const track=project.tracks.find(t=>t.id===trackId);if(!track)return;
     const nodes=this.getOrCreateTrackNodes(track);
     const instrument=track.instrument??DEFAULT_MIDI_INSTRUMENT;
-    const resolved=resolveMidiSample(instrument,pitch,this.sources,.82,this.midiSampleRoundRobin);
+    const resolved=resolveMidiSample(instrument,pitch,this.sources,.82,this.midiSampleRoundRobin,track.id);
     this.activeMidiVoices.push(resolved.buffer
       ? scheduleMidiSampleVoice(ctx,nodes.inputGain,resolved.buffer,pitch,ctx.currentTime+.006,.48,.82,resolved.instrument)
       : scheduleMidiVoice(ctx,nodes.inputGain,pitch,ctx.currentTime+.006,.48,.82,instrument));
