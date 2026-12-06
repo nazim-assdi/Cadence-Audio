@@ -84,7 +84,7 @@ export function NativePluginHostPanel({rack,instrument,playheadSec,onRackChange,
   if(!bridge?.nativePluginRequest)return;
   const id=makeInstanceId();
   const slot:NativePluginSlot={
-   id,format:plugin.format,name:plugin.name,enabled:true,path:plugin.path,classId:plugin.classId,
+   id,format:plugin.format,role:'effect',name:plugin.name,enabled:true,path:plugin.path,classId:plugin.classId,
    componentType:plugin.type,subtype:plugin.subtype,manufacturer:plugin.manufacturer,
    parameters:{},automation:{},latencySamples:0,tailSamples:0,
   };
@@ -105,8 +105,14 @@ export function NativePluginHostPanel({rack,instrument,playheadSec,onRackChange,
    const initialParameters=Object.fromEntries((result?.parameters??[]).map((parameter:Parameter)=>[String(parameter.id),parameter.value]));
    const added:NativePluginSlot={...slot,...state,parameters:initialParameters,
     latencySamples:result?.latencySamples??0,tailSamples:result?.tailSamples??0};
-   onRackChange([...rack,added]);setActiveId(id);setParameters(result?.parameters||[]);
-   setStatus(plugin.name+' added to the track rack.');
+   if(plugin.format==='VST3'&&result?.instrument){
+    const nativeInstrument:NativePluginSlot={...added,role:'instrument'};
+    onInstrumentChange(nativeInstrument);setActiveId(id);setParameters(result?.parameters||[]);
+    setStatus(plugin.name+' assigned as the selected MIDI track instrument.');
+   }else{
+    onRackChange([...rack,added]);setActiveId(id);setParameters(result?.parameters||[]);
+    setStatus(plugin.name+' added to the track effect rack.');
+   }
   }catch(error){setStatus(error instanceof Error?error.message:'Could not add plug-in.');}
   finally{setBusy(false);}
  };
@@ -214,7 +220,13 @@ export function NativePluginHostPanel({rack,instrument,playheadSec,onRackChange,
        <div className="flex items-center gap-2"><Power className="h-4 w-4 text-[#D09A64]"/><div><p className="studio-eyebrow">TRACK INSERT CHAIN</p><h2 className="mt-1 text-sm font-semibold">Native plug-in rack</h2></div></div>
        <span className="text-[10px] text-[#96988C]">{rack.filter(slot=>slot.enabled).length}/{rack.length} enabled</span>
       </div>
-      {rack.length===0?<p className="rounded-lg border border-dashed border-white/10 p-5 text-center text-xs text-[#92968A]">Scan a format and add native effects to this track.</p>
+      {instrument&&<div className={'mb-3 flex items-center gap-2 rounded-lg border p-2 '+(activeId===instrument.id?'border-[#B8794B]/60 bg-[#36392F]':'border-[#87B79A]/30 bg-[#2D332B]')}>
+       <span className="rounded bg-[#87B79A]/15 px-2 py-1 text-[9px] text-[#A7D3B4]">MIDI INSTRUMENT</span>
+       <button type="button" onClick={()=>void openSlot(instrument)} className="min-w-0 flex-1 text-left"><p className="truncate text-xs font-semibold">{instrument.name}</p><p className="text-[9px] text-[#909588]">VST3 instrument · {instrument.latencySamples??0} samples latency</p></button>
+       <button type="button" onClick={()=>void renderInstrument()} disabled={renderBusy} className="rounded-md bg-[#B8794B] px-2 py-1.5 text-[10px] font-semibold text-[#201A14] disabled:opacity-40">Render MIDI</button>
+       <button type="button" onClick={()=>void removeSlot(instrument)} title="Remove instrument" className="rounded p-1 text-rose-300"><Trash2 className="h-3.5 w-3.5"/></button>
+      </div>}
+      {rack.length===0&&!instrument?<p className="rounded-lg border border-dashed border-white/10 p-5 text-center text-xs text-[#92968A]">Scan a format and add native effects or a VST3 instrument.</p>
        :<div className="space-y-1.5">{rack.map((slot,index)=><div key={slot.id} className={'flex items-center gap-2 rounded-lg border p-2 '+(activeId===slot.id?'border-[#B8794B]/60 bg-[#36392F]':'border-white/[0.07] bg-[#2A2E27]')}>
         <span className="w-5 text-center text-[10px] text-[#808679]">{index+1}</span>
         <button type="button" onClick={()=>onRackChange(rack.map(item=>item.id===slot.id?{...item,enabled:!item.enabled}:item))} title={slot.enabled?'Bypass insert':'Enable insert'} className={'rounded p-1 '+(slot.enabled?'text-[#9EC5A8]':'text-[#82877C]')}><Power className="h-3.5 w-3.5"/></button>
@@ -254,7 +266,7 @@ export function NativePluginHostPanel({rack,instrument,playheadSec,onRackChange,
        <button type="button" onClick={()=>setShowAutomation(value=>!value)} className="text-[10px] text-[#D4A174]">{showAutomation?'Hide':'Show'} automation points</button>
        <span className="text-[9px] text-[#909588]">State saved in project on save</span>
       </div>}
-      <p className="mt-3 text-[10px] leading-relaxed text-[#94988B]">This rack currently renders audio offline and persists plugin state. Native vendor editor windows and live, low-latency playback inserts are not yet enabled; the generic parameter surface is used where available.</p>
+      <p className="mt-3 text-[10px] leading-relaxed text-[#94988B]">Audio effects render as an offline insert chain. VST3 instruments can render this track's Piano Roll MIDI to audio. Native vendor editor windows and live, low-latency playback inserts are not yet enabled; generic parameters are used where available.</p>
      </section>
     </div>
    </div>
