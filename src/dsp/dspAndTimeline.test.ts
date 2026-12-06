@@ -15,6 +15,7 @@ import {
   encodeWavBuffer,
   evaluateCompressorTransfer,
   getDitherSpecs,
+  applyLookAheadTruePeakLimiter,
 } from './dynamicsAndMeters';
 import {
   computeFadeGain,

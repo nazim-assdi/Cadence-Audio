@@ -96,6 +96,64 @@ export function getDitherSpecs(
   };
 }
 
+export interface LookAheadLimiterResult {
+  left: Float32Array;
+  right: Float32Array;
+  maxGainReductionDb: number;
+}
+
+/** Catmull-Rom interpolation peak estimate at quarter-sample phases. */
+function estimateFourTimesPeak(left: Float32Array, right: Float32Array, index: number): number {
+  const n = left.length;
+  const p0l = left[Math.max(0,index-1)], p1l = left[index], p2l = left[Math.min(n-1,index+1)], p3l = left[Math.min(n-1,index+2)];
+  const p0r = right[Math.max(0,index-1)], p1r = right[index], p2r = right[Math.min(n-1,index+1)], p3r = right[Math.min(n-1,index+2)];
+  let peak = Math.max(Math.abs(p1l),Math.abs(p1r));
+  for (const t of [0.25,0.5,0.75]) {
+    const t2=t*t,t3=t2*t;
+    const interpolate=(p0:number,p1:number,p2:number,p3:number)=>0.5*((2*p1)+(-p0+p2)*t+(2*p0-5*p1+4*p2-p3)*t2+(-p0+3*p1-3*p2+p3)*t3);
+    peak=Math.max(peak,Math.abs(interpolate(p0l,p1l,p2l,p3l)),Math.abs(interpolate(p0r,p1r,p2r,p3r)));
+  }
+  return peak;
+}
+
+/**
+ * Stereo-linked look-ahead true-peak limiter for offline mastering.
+ * A future-peak deque prevents transient overshoots within the look-ahead horizon;
+ * the release curve recovers gain between transients. The final sinc meter remains
+ * the verification stage after this interpolating limiter.
+ */
+export function applyLookAheadTruePeakLimiter(
+  left: Float32Array,
+  right: Float32Array,
+  options: { sampleRate: number; ceilingDb: number; lookAheadMs?: number; releaseMs?: number }
+): LookAheadLimiterResult {
+  const length=Math.min(left.length,right.length);
+  if(options.ceilingDb>=0)return {left:left.slice(0,length),right:right.slice(0,length),maxGainReductionDb:0};
+  const outL=left.slice(0,length),outR=right.slice(0,length);
+  const ceiling=Math.pow(10,Math.max(-12,Math.min(0,options.ceilingDb))/20);
+  const lookAhead=Math.max(1,Math.min(length,Math.ceil(options.sampleRate*Math.max(0.5,Math.min(20,options.lookAheadMs??5))/1000)));
+  const releaseSec=Math.max(0.01,Math.min(1,(options.releaseMs??80)/1000));
+  const releaseCoefficient=Math.exp(-1/(options.sampleRate*releaseSec));
+  const peaks=new Float32Array(length);
+  for(let i=0;i<length;i++)peaks[i]=estimateFourTimesPeak(outL,outR,i);
+
+  const deque=new Int32Array(length);
+  let head=0,tail=0,gain=1,maxReduction=0;
+  for(let i=length-1;i>=0;i--){
+    while(head<tail&&deque[head]>i+lookAhead)head++;
+    while(tail>head&&peaks[deque[tail-1]]<=peaks[i])tail--;
+    deque[tail++]=i;
+    const futurePeak=peaks[deque[head]];
+    const target=futurePeak>ceiling?ceiling/futurePeak:1;
+    if(target<gain)gain=target;
+    else gain=target+(gain-target)*releaseCoefficient;
+    maxReduction=Math.max(maxReduction,-20*Math.log10(Math.max(1e-9,gain)));
+    outL[i]*=gain;
+    outR[i]*=gain;
+  }
+  return {left:outL,right:outR,maxGainReductionDb:maxReduction};
+}
+
 /**
  * High-quality mastering pass: optional integrated LUFS loudness normalization
  * followed by True-Peak ceiling safety protection.
@@ -133,18 +191,20 @@ export function applyHighQualityMasterPass(
     outR[i] = (right[i] ?? left[i]) * normGain;
   }
 
-  let peakDb = calculateTruePeakDb(outL, outR);
-  let ceilingScale = 1;
-  if (options.truePeakCeilingDb < 0 && peakDb > options.truePeakCeilingDb) {
-    const overDb = peakDb - options.truePeakCeilingDb;
-    ceilingScale = Math.pow(10, -overDb / 20);
-    gainDb -= overDb;
-    const ceilingLin = Math.pow(10, options.truePeakCeilingDb / 20);
-    for (let i = 0; i < len; i++) {
-      outL[i] = Math.max(-ceilingLin, Math.min(ceilingLin, outL[i] * ceilingScale));
-      outR[i] = Math.max(-ceilingLin, Math.min(ceilingLin, outR[i] * ceilingScale));
-    }
-    peakDb = calculateTruePeakDb(outL, outR);
+  const limiter = applyLookAheadTruePeakLimiter(outL,outR,{
+    sampleRate,
+    ceilingDb:options.truePeakCeilingDb,
+    lookAheadMs:5,
+    releaseMs:80,
+  });
+  outL.set(limiter.left);
+  outR.set(limiter.right);
+  let peakDb=calculateTruePeakDb(outL,outR);
+  if(options.truePeakCeilingDb<0&&peakDb>options.truePeakCeilingDb){
+    const residual= Math.pow(10,(options.truePeakCeilingDb-peakDb-0.03)/20);
+    for(let i=0;i<len;i++){outL[i]*=residual;outR[i]*=residual;}
+    gainDb+=20*Math.log10(residual);
+    peakDb=calculateTruePeakDb(outL,outR);
   }
 
   const integratedLufs = calculateIntegratedLufs(outL,outR,sampleRate);

@@ -1,23 +1,33 @@
 import {useEffect,useMemo,useRef,useState,type PointerEvent as ReactPointerEvent} from 'react';
-import {AudioLines,Copy,Plus,Trash2,Volume2} from 'lucide-react';
+import {AudioLines,Copy,Plus,Trash2,Volume2,Download,Upload,Keyboard,Radio} from 'lucide-react';
 import type {MidiClip,MidiInstrumentState,MidiNote,Track} from '../types/daw';
 import {createStarterMidiClip,DEFAULT_MIDI_INSTRUMENT,quantizeMidiBeat} from '../dsp/midiEngine';
-interface Props {
- bpm:number;tracks:Track[];selectedTrackId:string;playheadSec:number;
- onSelectTrack:(id:string)=>void;onAddMidiTrack:()=>void;
- onUpdateMidiClips:(id:string,clips:MidiClip[])=>void;
- onUpdateInstrument:(id:string,instrument:MidiInstrumentState)=>void;
- onPreviewNote:(id:string,pitch:number)=>void;
-}
+import {createStandardMidiFile,parseStandardMidiFile} from '../dsp/midiFile';
+
+interface MidiMessageLike {data:ArrayLike<number>;timeStamp:number;}
+interface MidiInputLike {id:string;name?:string;onmidimessage:((event:MidiMessageLike)=>void)|null;}
+interface MidiAccessLike {inputs:{values():IterableIterator<MidiInputLike>};onstatechange:(()=>void)|null;}
+interface MidiCaptureState {trackId:string;clipId:string;startedAtMs:number;startPlayheadSec:number;held:Map<string,Array<{pitch:number;startBeat:number;velocity:number}>>;}
 const LOW=36,HIGH=83,ROW=18,KEYS=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
 const WAVES:MidiInstrumentState['waveform'][]=['sine','triangle','sawtooth','square'];
 const noteName=(pitch:number)=>KEYS[pitch%12]+(Math.floor(pitch/12)-1);
 const clampPitch=(n:number)=>Math.max(LOW,Math.min(HIGH,n));
-export function PianoRollStudio({bpm,tracks,selectedTrackId,playheadSec,onSelectTrack,onAddMidiTrack,onUpdateMidiClips,onUpdateInstrument,onPreviewNote}:Props){
+export function PianoRollStudio({bpm,tracks,selectedTrackId,playheadSec,onSelectTrack,onAddMidiTrack,onUpdateMidiClips,onUpdateInstrument,onPreviewNote,onImportSample}:Props){
  const midiTracks=useMemo(()=>tracks.filter(t=>Boolean(t.instrument||t.midiClips?.length)),[tracks]);
  const track=midiTracks.find(t=>t.id===selectedTrackId)||midiTracks[0]||null;
  const clips=track?.midiClips||[];
  const [clipId,setClipId]=useState(''),[noteId,setNoteId]=useState<string|null>(null),[draft,setDraft]=useState<MidiNote[]>([]);
+ const [midiAccess,setMidiAccess]=useState<MidiAccessLike|null>(null);
+ const [sampleRootNote,setSampleRootNote]=useState(60);
+ const [midiStatus,setMidiStatus]=useState('MIDI input not connected');
+ const [midiRecording,setMidiRecording]=useState(false);
+ const [midiNotice,setMidiNotice]=useState<string|null>(null);
+ const midiCapture=useRef<MidiCaptureState|null>(null);
+ const clipsRef=useRef(clips);
+ const updateClipsRef=useRef(onUpdateMidiClips);
+ clipsRef.current=clips;updateClipsRef.current=onUpdateMidiClips;
+ const midiFileInput=useRef<HTMLInputElement|null>(null);
+ const sampleFileInput=useRef<HTMLInputElement|null>(null);
  const grid=useRef<HTMLDivElement|null>(null);
  const drag=useRef<{pointerId:number;id:string;mode:'move'|'resize';x:number;y:number;start:number;duration:number;pitch:number;notes:MidiNote[]}|null>(null);
  const draftRef=useRef<MidiNote[]>([]);
@@ -52,13 +62,109 @@ export function PianoRollStudio({bpm,tracks,selectedTrackId,playheadSec,onSelect
  const pointerUp=(e:ReactPointerEvent<HTMLDivElement>)=>{const d=drag.current;if(!d||d.pointerId!==e.pointerId)return;drag.current=null;updateNotes(draftRef.current);};
  const selected=draft.find(n=>n.id===noteId)||null;
  const instrumentPatch=(patch:Partial<MidiInstrumentState>)=>{if(track)onUpdateInstrument(track.id,{...instrument,...patch});};
+
+ const connectMidi=async()=>{
+  const api=(navigator as Navigator&{requestMIDIAccess?:()=>Promise<MidiAccessLike>}).requestMIDIAccess;
+  if(!api){setMidiStatus('Web MIDI is not available in this Electron runtime.');return;}
+  try{const access=await api.call(navigator);setMidiAccess(access);setMidiStatus('MIDI device access granted');}
+  catch(error){setMidiStatus(error instanceof Error?error.message:'MIDI permission was denied.');}
+ };
+ const toggleMidiRecording=()=>{
+  if(!track||!clip){setMidiNotice('Select a MIDI track and clip before recording.');return;}
+  if(midiRecording){
+   const capture=midiCapture.current;
+   if(capture){
+    const current=clipsRef.current.find(c=>c.id===capture.clipId);
+    if(current){
+     const nowBeat=(capture.startPlayheadSec+Math.max(0,performance.now()-capture.startedAtMs)/1000)*bpm/60-current.startBeat;
+     const pending:MidiNote[]=[];
+     for(const queue of capture.held.values())for(const held of queue)pending.push({
+      id:'midi-live-'+Date.now()+'-'+held.pitch,pitch:held.pitch,startBeat:held.startBeat,
+      durationBeats:Math.max(.0625,quantizeMidiBeat(nowBeat,.0625)-held.startBeat),velocity:held.velocity
+     });
+     if(pending.length)updateClipsRef.current(capture.trackId,clipsRef.current.map(c=>c.id===capture.clipId?{...c,notes:[...c.notes,...pending]}:c));
+    }
+   }
+   midiCapture.current=null;setMidiRecording(false);setMidiNotice('MIDI recording stopped.');return;
+  }
+  midiCapture.current={trackId:track.id,clipId:clip.id,startedAtMs:performance.now(),startPlayheadSec:playheadSec,held:new Map()};
+  setMidiRecording(true);setMidiNotice('Recording MIDI input. Play notes on your connected keyboard.');
+ };
+ useEffect(()=>{
+  if(!midiAccess)return;
+  const attach=()=>{
+   const available=Array.from(midiAccess.inputs.values());
+   setMidiStatus(available.length?available.map(p=>p.name||p.id).join(', '):'No MIDI input device detected');
+   for(const input of available)input.onmidimessage=(event)=>{
+    const capture=midiCapture.current;if(!capture)return;
+    const data=event.data;if(data.length<2)return;
+    const status=Number(data[0]),command=status&0xf0,channel=status&0x0f;
+    const pitch=Math.max(0,Math.min(127,Number(data[1])));
+    const velocity=data.length>2?Math.max(0,Math.min(127,Number(data[2]))):0;
+    const timestamp=Number.isFinite(event.timeStamp)?event.timeStamp:performance.now();
+    const relativeBeat=Math.max(0,(capture.startPlayheadSec+Math.max(0,timestamp-capture.startedAtMs)/1000)*bpm/60-
+      (clipsRef.current.find(c=>c.id===capture.clipId)?.startBeat??0));
+    const key=input.id+':'+channel+':'+pitch;
+    if(command===0x90&&velocity>0){
+     const queue=capture.held.get(key)||[];
+     queue.push({pitch,startBeat:quantizeMidiBeat(relativeBeat,.0625),velocity:velocity/127});
+     capture.held.set(key,queue);
+    }else if(command===0x80||(command===0x90&&velocity===0)){
+     const queue=capture.held.get(key);if(!queue?.length)return;
+     const held=queue.pop()!;
+     const note:MidiNote={id:'midi-live-'+Date.now()+'-'+pitch,pitch,startBeat:held.startBeat,
+      durationBeats:Math.max(.0625,quantizeMidiBeat(relativeBeat,.0625)-held.startBeat),velocity:held.velocity};
+     updateClipsRef.current(capture.trackId,clipsRef.current.map(c=>c.id===capture.clipId?{...c,notes:[...c.notes,note]}:c));
+     if(queue.length===0)capture.held.delete(key);
+    }
+   };
+  };
+  attach();midiAccess.onstatechange=attach;
+  return()=>{for(const input of Array.from(midiAccess.inputs.values()))input.onmidimessage=null;midiAccess.onstatechange=null;};
+ },[midiAccess,bpm]);
+ const importMidiFile=async(file:File)=>{
+  if(!track){setMidiNotice('Create or select a MIDI instrument track first.');return;}
+  try{
+   const parsed=parseStandardMidiFile(await file.arrayBuffer());
+   const start=clipsRef.current.reduce((max,c)=>Math.max(max,c.startBeat+c.lengthBeats),0);
+   const stamp=Date.now();
+   const added=parsed.clips.map((incoming,index)=>({...incoming,id:'midi-imported-'+stamp+'-'+index,startBeat:start,
+    notes:incoming.notes.map((note,n)=>({...note,id:'midi-imported-'+stamp+'-'+index+'-'+n}))}));
+   onUpdateMidiClips(track.id,[...clipsRef.current,...added]);setClipId(added[0]?.id??'');
+   setMidiNotice('Imported '+added.length+' MIDI clip(s)'+(parsed.tempoBpm?' · file tempo '+parsed.tempoBpm.toFixed(1)+' BPM':'')+'.');
+  }catch(error){setMidiNotice(error instanceof Error?error.message:'Could not import this MIDI file.');}
+ };
+ const exportMidiFile=()=>{
+  if(!clip)return;
+  const data=createStandardMidiFile(clip,bpm,track?.name||clip.name);
+  const midiBuffer=data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength) as ArrayBuffer;
+  const blob=new Blob([midiBuffer],{type:'audio/midi'});
+  const url=URL.createObjectURL(blob),anchor=document.createElement('a');
+  anchor.href=url;anchor.download=(clip.name||'Cadence-MIDI').replace(/[^a-z0-9-_]+/gi,'_')+'.mid';
+  document.body.appendChild(anchor);anchor.click();anchor.remove();window.setTimeout(()=>URL.revokeObjectURL(url),15000);
+  setMidiNotice('Exported '+clip.name+' as a Standard MIDI File.');
+ };
+ const loadSample=async(file:File)=>{
+  if(!track)return;
+  try{await onImportSample(track.id,file,sampleRootNote);setMidiNotice('Added sample zone: '+file.name+' · root '+sampleRootNote);}
+  catch(error){setMidiNotice(error instanceof Error?error.message:'Could not load this audio sample.');}
+ };
+
  const playhead=((playheadSec*bpm/60-(clip?.startBeat||0))/(clip?.lengthBeats||16))*100;
  return <section className="flex-1 min-h-0 flex flex-col overflow-hidden bg-[#282C25]">
   <div className="studio-modulebar shrink-0"><div className="min-w-0"><span className="studio-eyebrow">COMPOSITION · MIDI</span><h1 className="mt-1 font-display text-sm font-semibold text-[#E8E5D9]">Piano Roll & Instrument</h1><p className="mt-1 text-[11px] text-[#B8B7AA]">Native MIDI note events are saved with the project and played through the track FX chain</p></div>
    <div className="flex flex-wrap items-center gap-2"><select aria-label="MIDI track" value={track?.id||''} onChange={e=>onSelectTrack(e.target.value)} className="max-w-52 rounded-lg border border-white/10 bg-[#2D312A] px-3 py-2 text-xs text-[#E8E5D9]">{midiTracks.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select>
     <button type="button" onClick={onAddMidiTrack} className="rounded-lg border border-[#D09A64]/35 bg-[#D09A64]/10 px-3 py-2 text-xs font-semibold text-[#E7BD91]"><Plus className="mr-1 inline h-3.5 w-3.5"/>Add MIDI Track</button>
     <button type="button" disabled={!track} onClick={addClip} className="rounded-lg bg-[#B8794B] px-3 py-2 text-xs font-semibold text-[#201A14] disabled:opacity-40"><Plus className="mr-1 inline h-3.5 w-3.5"/>New 4-Bar Clip</button>
+    <button type="button" onClick={connectMidi} className="rounded-lg border border-white/10 bg-[#30342D] px-3 py-2 text-xs text-[#E8E5D9]"><Keyboard className="mr-1 inline h-3.5 w-3.5"/>Connect MIDI</button>
+    <button type="button" disabled={!midiAccess||!track||!clip} onClick={toggleMidiRecording} className={'rounded-lg border px-3 py-2 text-xs font-semibold '+(midiRecording?'border-rose-400/40 bg-rose-400/15 text-rose-200':'border-[#D09A64]/30 bg-[#D09A64]/10 text-[#E7BD91]')}><Radio className="mr-1 inline h-3.5 w-3.5"/>{midiRecording?'Stop MIDI REC':'Record MIDI'}</button>
+    <button type="button" disabled={!track} onClick={()=>midiFileInput.current?.click()} className="rounded-lg border border-white/10 bg-[#30342D] px-3 py-2 text-xs text-[#E8E5D9]"><Upload className="mr-1 inline h-3.5 w-3.5"/>Import .mid</button>
+    <button type="button" disabled={!clip} onClick={exportMidiFile} className="rounded-lg border border-white/10 bg-[#30342D] px-3 py-2 text-xs text-[#E8E5D9]"><Download className="mr-1 inline h-3.5 w-3.5"/>Export .mid</button>
+    <button type="button" disabled={!track} onClick={()=>sampleFileInput.current?.click()} className="rounded-lg border border-white/10 bg-[#30342D] px-3 py-2 text-xs text-[#E8E5D9]"><Upload className="mr-1 inline h-3.5 w-3.5"/>Load Sample</button>
+    <input ref={midiFileInput} type="file" accept=".mid,.midi,audio/midi,audio/x-midi" className="hidden" onChange={event=>{const file=event.target.files?.[0];if(file)void importMidiFile(file);event.target.value='';}}/>
+    <input ref={sampleFileInput} type="file" accept="audio/*,.wav,.aif,.aiff,.flac,.mp3,.ogg" className="hidden" onChange={event=>{const file=event.target.files?.[0];if(file)void loadSample(file);event.target.value='';}}/>
    </div>
+   <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.06] px-4 py-2 text-[10px] text-[#96988C]"><span>{midiStatus}</span>{midiNotice&&<span className="text-[#D7B18D]">· {midiNotice}</span>}</div>
   </div>
   {!track?<div className="flex flex-1 items-center justify-center p-8"><div className="studio-panel max-w-md p-8 text-center"><AudioLines className="mx-auto h-8 w-8 text-[#D09A64]"/><h2 className="mt-3 text-sm font-semibold">Start a MIDI instrument track</h2><p className="mt-2 text-xs text-[#B8B7AA]">Create a native MIDI track with editable note events and an instrument voice.</p><button type="button" onClick={onAddMidiTrack} className="mt-5 rounded-lg bg-[#B8794B] px-4 py-2.5 text-xs font-semibold text-[#201A14]">Create MIDI Track</button></div></div>
   :!clip?<div className="flex flex-1 items-center justify-center"><div className="studio-panel p-8 text-center"><h2 className="text-sm font-semibold">No MIDI clips on this track</h2><button type="button" onClick={addClip} className="mt-4 rounded-lg bg-[#B8794B] px-4 py-2 text-xs font-semibold text-[#201A14]">Create four-bar clip</button></div></div>
@@ -77,6 +183,14 @@ export function PianoRollStudio({bpm,tracks,selectedTrackId,playheadSec,onSelect
      {selected?<div className="grid grid-cols-2 gap-3 text-[10px]"><div><label className="mb-1 block text-[#96988C]">Pitch</label><div className="rounded-md bg-[#2D312A] px-3 py-2 text-xs font-mono">{noteName(selected.pitch)} · MIDI {selected.pitch}</div></div><div><label className="mb-1 block text-[#96988C]">Start beat</label><div className="rounded-md bg-[#2D312A] px-3 py-2 text-xs font-mono">{selected.startBeat.toFixed(2)}</div></div><label className="space-y-1"><span className="block text-[#96988C]">Duration</span><input type="number" min=".25" max={clip.lengthBeats} step=".25" value={selected.durationBeats} onChange={e=>updateNotes(draft.map(n=>n.id===selected.id?{...n,durationBeats:Math.max(.25,Math.min(clip.lengthBeats-n.startBeat,Number(e.target.value)||.25))}:n))} className="w-full rounded-md px-2 py-2 text-xs"/></label><label className="space-y-1"><span className="block text-[#96988C]">Velocity · {Math.round(selected.velocity*127)}</span><input type="range" min="1" max="127" value={Math.round(selected.velocity*127)} onChange={e=>updateNotes(draft.map(n=>n.id===selected.id?{...n,velocity:Number(e.target.value)/127}:n))} className="studio-slider w-full"/></label></div>:<p className="text-[10px] text-[#96988C]">Select a note to edit its duration and velocity.</p>}
     </section>
     <section className="studio-panel p-4"><div className="mb-3 flex items-center gap-2"><Volume2 className="h-4 w-4 text-[#D09A64]"/><div><p className="studio-eyebrow">REAL-TIME INSTRUMENT</p><h2 className="mt-1 text-xs font-semibold text-[#E8E5D9]">Poly Synth Voice</h2></div></div>
+     <div className="mb-2 rounded-lg border border-white/10 bg-[#2B3028] p-2 text-[10px] text-[#B8B7AA]">
+      <span className="font-semibold text-[#E7BD91]">{instrument.sampleZones?.length?'MULTI-ZONE SAMPLER':instrument.sampleSourceId?'SAMPLE INSTRUMENT LOADED':'BUILT-IN SYNTH MODE'}</span>
+      <span className="ml-2">{instrument.sampleZones?.length??(instrument.sampleSourceId?1:0)} sample zone(s)</span>
+      {instrument.sampleZones?.map(zone=><label key={zone.id} className="ml-2 inline-flex items-center gap-1 rounded bg-black/20 px-2 py-1"><input type="checkbox" checked={zone.loop} onChange={event=>instrumentPatch({sampleZones:instrument.sampleZones?.map(item=>item.id===zone.id?{...item,loop:event.target.checked}:item)})}/>{zone.name} · {zone.lowNote}-{zone.highNote} (root {zone.rootNote})</label>)}
+      {instrument.sampleSourceId&&!instrument.sampleZones?.length&&<span className="ml-2">Root note {instrument.sampleRootNote??60}</span>}
+      <label className="ml-3 inline-flex items-center gap-1">New zone root <input type="number" min="0" max="127" value={sampleRootNote} onChange={event=>setSampleRootNote(Math.max(0,Math.min(127,Number(event.target.value)||60)))} className="w-14 rounded px-1 py-1"/></label>
+      <span className="ml-3 text-[9px] text-[#96988C]">Set each zone loop using its checkbox.</span>
+     </div>
      <div className="grid grid-cols-2 gap-3 text-[10px]">
       <label className="space-y-1"><span className="block text-[#96988C]">Oscillator</span><select value={instrument.waveform} onChange={e=>instrumentPatch({waveform:e.target.value as MidiInstrumentState['waveform']})} className="w-full rounded-md px-2 py-2 text-xs">{WAVES.map(w=><option key={w} value={w}>{w}</option>)}</select></label>
       <label className="space-y-1"><span className="block text-[#96988C]">Filter · {Math.round(instrument.cutoffHz)} Hz</span><input type="range" min="120" max="19000" step="10" value={instrument.cutoffHz} onChange={e=>instrumentPatch({cutoffHz:Number(e.target.value)})} className="studio-slider w-full"/></label>
@@ -85,7 +199,7 @@ export function PianoRollStudio({bpm,tracks,selectedTrackId,playheadSec,onSelect
       <label className="space-y-1"><span className="block text-[#96988C]">Resonance · {instrument.resonance.toFixed(1)}</span><input type="range" min=".1" max="14" step=".1" value={instrument.resonance} onChange={e=>instrumentPatch({resonance:Number(e.target.value)})} className="studio-slider w-full"/></label>
       <label className="space-y-1"><span className="block text-[#96988C]">Detune · {instrument.detuneCents} cents</span><input type="range" min="0" max="30" value={instrument.detuneCents} onChange={e=>instrumentPatch({detuneCents:Number(e.target.value)})} className="studio-slider w-full"/></label>
       <label className="space-y-1"><span className="block text-[#96988C]">Second oscillator · {Math.round(instrument.secondOscillatorMix*100)}%</span><input type="range" min="0" max="100" value={instrument.secondOscillatorMix*100} onChange={e=>instrumentPatch({secondOscillatorMix:Number(e.target.value)/100})} className="studio-slider w-full"/></label>
-     </div><p className="mt-3 text-[9px] text-[#96988C]">Local Web Audio poly synth with dual oscillators, ADSR, detune and resonant filtering. Not a sample-library or VST host.</p>
+     </div><p className="mt-3 text-[9px] text-[#96988C]">Built-in dual-oscillator synth or imported WAV/AIFF/FLAC/MP3 sample instrument with root-note pitch tracking. Native VST3/AU hosting is not available in this renderer.</p>
     </section>
    </div>
   </div>}

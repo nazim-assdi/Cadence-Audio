@@ -25,13 +25,23 @@ export function isDawProject(value: unknown): value is DawProject {
     if (!isRecord(track) || typeof track.id !== 'string' || !Array.isArray(track.clips)) {
       return false;
     }
-    return track.clips.every(
+    const audioClipsValid=track.clips.every(
       (clip) =>
         isRecord(clip) &&
         typeof clip.sourceId === 'string' &&
         typeof clip.startTimeSec === 'number' &&
         typeof clip.durationSec === 'number'
     );
+    const midiClipsValid=track.midiClips===undefined||(Array.isArray(track.midiClips)&&track.midiClips.every((clip)=>
+      isRecord(clip)&&typeof clip.id==='string'&&typeof clip.startBeat==='number'&&Array.isArray(clip.notes)&&
+      clip.notes.every((note)=>isRecord(note)&&typeof note.pitch==='number'&&typeof note.startBeat==='number'&&typeof note.durationBeats==='number'&&typeof note.velocity==='number')
+    ));
+    const instrument=isRecord(track.instrument)?track.instrument:null;
+    const zones=instrument?.sampleZones;
+    const zonesValid=zones===undefined||(Array.isArray(zones)&&zones.every((zone)=>
+      isRecord(zone)&&typeof zone.sourceId==='string'&&typeof zone.rootNote==='number'&&typeof zone.lowNote==='number'&&typeof zone.highNote==='number'
+    ));
+    return audioClipsValid&&midiClipsValid&&zonesValid;
   });
 }
 
@@ -50,7 +60,11 @@ export async function createProjectArchive(
 ): Promise<Blob> {
   const zip = new JSZip();
   const sourceIds = [
-    ...new Set(project.tracks.flatMap((track) => track.clips.map((clip) => clip.sourceId))),
+    ...new Set(project.tracks.flatMap((track) => [
+      ...track.clips.map((clip) => clip.sourceId),
+      ...(track.instrument?.sampleSourceId ? [track.instrument.sampleSourceId] : []),
+      ...(track.instrument?.sampleZones?.map((zone) => zone.sourceId) ?? []),
+    ])),
   ];
 
   const missing = sourceIds.filter((sourceId) => !sources[sourceId]);
@@ -146,7 +160,11 @@ export async function loadProjectArchive(
     };
   }
   const sourceIds = [
-    ...new Set(project.tracks.flatMap((track) => track.clips.map((clip) => clip.sourceId))),
+    ...new Set(project.tracks.flatMap((track) => [
+      ...track.clips.map((clip) => clip.sourceId),
+      ...(track.instrument?.sampleSourceId ? [track.instrument.sampleSourceId] : []),
+      ...(track.instrument?.sampleZones?.map((zone) => zone.sourceId) ?? []),
+    ])),
   ];
   const sources: Record<string, AudioBuffer> = {};
 

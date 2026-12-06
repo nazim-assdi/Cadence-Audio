@@ -492,9 +492,16 @@ export interface VcaGroup {
 export type MidiWaveform = 'sine' | 'triangle' | 'sawtooth' | 'square';
 export interface MidiNote { id:string; pitch:number; startBeat:number; durationBeats:number; velocity:number; }
 export interface MidiClip { id:string; name:string; startBeat:number; lengthBeats:number; notes:MidiNote[]; }
+export interface MidiSampleZone { id:string; name:string; sourceId:string; rootNote:number; lowNote:number; highNote:number; loop:boolean; }
 export interface MidiInstrumentState {
   waveform:MidiWaveform; attackMs:number; decayMs:number; sustain:number; releaseMs:number;
   cutoffHz:number; resonance:number; detuneCents:number; secondOscillatorMix:number; outputLevel:number;
+  /** Optional user-imported sample source used instead of oscillator synthesis. */
+  sampleSourceId?:string;
+  sampleRootNote?:number;
+  sampleLoop?:boolean;
+  /** Multi-zone sampled instrument mapping, one audio source per key range. */
+  sampleZones?:MidiSampleZone[];
 }
 export interface Track {
   id: string;

@@ -672,6 +672,30 @@ export default function App() {
     commitProject(prev=>({...prev,tracks:prev.tracks.map(t=>t.id===trackId?{...t,instrument}:t)}),250);
   };
 
+  const handleImportMidiSample = async (trackId:string,file:File,rootNote:number):Promise<void> => {
+    const buffer=await audioEngine.decodeAudioFile(file,projectRef.current);
+    const sourceId='src-midi-sample-'+Date.now();
+    audioEngine.registerSourceBuffer(sourceId,buffer);
+    setSources({...audioEngine.getAllSources()});
+    commitProject(prev=>({...prev,tracks:prev.tracks.map(track=>track.id===trackId?{
+      ...track,
+      instrument:{
+        ...(track.instrument??DEFAULT_MIDI_INSTRUMENT),
+        sampleZones:(()=>{
+          const incoming={id:'zone-'+Date.now(),name:file.name,sourceId,rootNote,lowNote:0,highNote:127,loop:false};
+          const sorted=[...(track.instrument?.sampleZones??[]).filter(zone=>zone.rootNote!==rootNote),incoming].sort((a,b)=>a.rootNote-b.rootNote);
+          return sorted.map((zone,index)=>({
+            ...zone,
+            lowNote:index===0?0:Math.floor((sorted[index-1].rootNote+zone.rootNote)/2)+1,
+            highNote:index===sorted.length-1?127:Math.floor((zone.rootNote+sorted[index+1].rootNote)/2),
+          }));
+        })(),
+        sampleLoop:false,
+        outputLevel:Math.min(.7,track.instrument?.outputLevel??.7),
+      },
+    }:track)}));
+  };
+
   const handleImportAudioFile = async (file: File) => {
     try {
       const buffer = await audioEngine.decodeAudioFile(file, project);
@@ -1421,6 +1445,7 @@ export default function App() {
             onUpdateMidiClips={handleUpdateMidiClips}
             onUpdateInstrument={handleUpdateMidiInstrument}
             onPreviewNote={(trackId,pitch)=>void audioEngine.previewMidiNote(projectRef.current,trackId,pitch)}
+            onImportSample={handleImportMidiSample}
           />
         )}
 
