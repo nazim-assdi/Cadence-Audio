@@ -188,46 +188,49 @@ public:
     const auto& rightJson = request.at("right");
     if (!leftJson.is_array() || !rightJson.is_array() || leftJson.size() != rightJson.size())
       throw std::runtime_error("Stereo input arrays must have equal lengths.");
-    const auto frames = leftJson.size();
-    if (frames == 0 || frames > static_cast<size_t>(kMaxBlock))
-      throw std::runtime_error("Audio block must contain 1..512 frames.");
-
-    std::vector<Sample32> left(frames), right(frames);
-    for (size_t i = 0; i < frames; ++i) {
-      left[i] = leftJson[i].get<float>();
-      right[i] = rightJson[i].get<float>();
-    }
+    const size_t frames = leftJson.size();
+    if (frames == 0 || frames > static_cast<size_t>(kSampleRate))
+      throw std::runtime_error("A native render request must contain 1..48000 frames (one second max).");
     if (processData.numInputs < 1 || processData.numOutputs < 1)
-      throw std::runtime_error("This host bridge currently requires at least one audio input and output bus.");
+      throw std::runtime_error("This host bridge currently requires an audio effect with input and output buses.");
     const auto inChannels = processData.inputs[0].numChannels;
     if (inChannels < 1) throw std::runtime_error("The plug-in has no active input channels.");
-    processData.setChannelBuffer(kInput, 0, 0, left.data());
-    if (inChannels > 1) processData.setChannelBuffer(kInput, 0, 1, right.data());
-    for (int32 ch = 2; ch < inChannels; ++ch) {
-      auto silence = std::vector<Sample32>(frames, 0.0f);
-      processData.setChannelBuffer(kInput, 0, ch, silence.data());
-    }
 
-    processData.numSamples = static_cast<int32>(frames);
-    processContext.continousTimeSamples = samplePosition;
-    processContext.projectTimeSamples = samplePosition;
-    if (processor->process(processData) != kResultOk)
-      throw std::runtime_error("VST3 IAudioProcessor::process failed.");
-    samplePosition += static_cast<int64>(frames);
-
-    if (processData.numOutputs < 1 || processData.outputs[0].numChannels < 1)
-      throw std::runtime_error("The plug-in produced no audio output.");
-    auto* outLeft = processData.outputs[0].channelBuffers32[0];
-    auto* outRight = processData.outputs[0].numChannels > 1
-      ? processData.outputs[0].channelBuffers32[1] : outLeft;
     json outputLeft = json::array(), outputRight = json::array();
-    for (size_t i = 0; i < frames; ++i) {
-      outputLeft.push_back(outLeft[i]);
-      outputRight.push_back(outRight[i]);
+    for (size_t offset = 0; offset < frames; offset += kMaxBlock) {
+      const size_t count = std::min(static_cast<size_t>(kMaxBlock), frames - offset);
+      std::vector<Sample32> left(count), right(count), silence(count, 0.0f);
+      for (size_t i = 0; i < count; ++i) {
+        left[i] = leftJson[offset + i].get<float>();
+        right[i] = rightJson[offset + i].get<float>();
+      }
+      processData.setChannelBuffer(kInput, 0, 0, left.data());
+      if (inChannels > 1) processData.setChannelBuffer(kInput, 0, 1, right.data());
+      for (int32 ch = 2; ch < inChannels; ++ch)
+        processData.setChannelBuffer(kInput, 0, ch, silence.data());
+
+      processData.numSamples = static_cast<int32>(count);
+      processContext.continousTimeSamples = samplePosition;
+      processContext.projectTimeSamples = samplePosition;
+      if (processor->process(processData) != kResultOk)
+        throw std::runtime_error("VST3 IAudioProcessor::process failed.");
+      samplePosition += static_cast<int64>(count);
+
+      if (processData.numOutputs < 1 || processData.outputs[0].numChannels < 1)
+        throw std::runtime_error("The plug-in produced no audio output.");
+      auto* outLeft = processData.outputs[0].channelBuffers32[0];
+      auto* outRight = processData.outputs[0].numChannels > 1
+        ? processData.outputs[0].channelBuffers32[1] : outLeft;
+      for (size_t i = 0; i < count; ++i) {
+        outputLeft.push_back(outLeft[i]);
+        outputRight.push_back(outRight[i]);
+      }
+      events.clear();
+      inputChanges.clearQueue();
+      outputChanges.clearQueue();
     }
     return {{"left", outputLeft}, {"right", outputRight}, {"frames", frames}};
   }
-
 private:
   static constexpr int32 kMaxBlock = 512;
   static constexpr double kSampleRate = 48000.0;
@@ -255,8 +258,12 @@ json dispatch(Vst3Instance& host, const json& request) {
     return host.setParameter(request.at("id").get<ParamID>(), request.at("value").get<double>());
   if (command == "process-vst3") return host.process(request);
 #ifdef CADENCE_HAS_AUDIO_UNIT
-  if (command.rfind("scan-au", 0) == 0) return cadenceScanAudioUnits();
-  if (command.rfind("open-au", 0) == 0) return cadenceOpenAudioUnit(request);
+  if (command == "scan-au") return {{"plugins", cadenceScanAudioUnits()}};
+  if (command == "open-au") return cadenceOpenAudioUnit(request);
+  if (command == "close-au") { cadenceCloseAudioUnit(); return {{"closed", true}}; }
+  if (command == "set-au-parameter")
+    return cadenceSetAudioUnitParameter(request.at("id").get<uint32_t>(), request.at("value").get<float>());
+  if (command == "process-au") return cadenceProcessAudioUnit(request);
 #endif
   throw std::runtime_error("Unknown native-host command: " + command);
 }

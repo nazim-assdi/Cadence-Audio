@@ -1,6 +1,7 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <Foundation/Foundation.h>
 #include <algorithm>
+#include <cstdio>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -180,28 +181,30 @@ json cadenceProcessAudioUnit(const json& request) {
   if (!leftJson.is_array() || !rightJson.is_array() || leftJson.size() != rightJson.size())
     throw std::runtime_error("Stereo input arrays must have equal lengths.");
   const size_t frames = leftJson.size();
-  if (!frames || frames > 512) throw std::runtime_error("Audio Unit block must contain 1..512 frames.");
+  if (!frames || frames > 48000) throw std::runtime_error("Audio Unit render request must contain 1..48000 frames.");
 
   std::vector<float> left(frames), right(frames), outLeft(frames), outRight(frames);
   for (size_t i = 0; i < frames; ++i) {
     left[i] = leftJson[i].get<float>();
     right[i] = rightJson[i].get<float>();
   }
-  gInput = {left.data(), right.data(), static_cast<UInt32>(frames)};
 
-  struct StereoBuffers { UInt32 count; AudioBuffer buffers[2]; } output{};
-  output.count = 2;
-  output.buffers[0] = {1, static_cast<UInt32>(frames * sizeof(float)), outLeft.data()};
-  output.buffers[1] = {1, static_cast<UInt32>(frames * sizeof(float)), outRight.data()};
-  AudioBufferList* outputList = reinterpret_cast<AudioBufferList*>(&output);
-  AudioTimeStamp time{};
-  time.mFlags = kAudioTimeStampSampleTimeValid;
-  time.mSampleTime = request.value("samplePosition", 0.0);
-  AudioUnitRenderActionFlags flags = 0;
-  const OSStatus status = AudioUnitRender(gUnit, &flags, &time, 0,
-    static_cast<UInt32>(frames), outputList);
-  if (status != noErr)
-    throw std::runtime_error("Audio Unit render failed: " + std::to_string(status));
-
+  for (size_t offset = 0; offset < frames; offset += 512) {
+    const size_t count = std::min<size_t>(512, frames - offset);
+    gInput = {left.data() + offset, right.data() + offset, static_cast<UInt32>(count)};
+    struct StereoBuffers { UInt32 count; AudioBuffer buffers[2]; } output{};
+    output.count = 2;
+    output.buffers[0] = {1, static_cast<UInt32>(count * sizeof(float)), outLeft.data() + offset};
+    output.buffers[1] = {1, static_cast<UInt32>(count * sizeof(float)), outRight.data() + offset};
+    AudioBufferList* outputList = reinterpret_cast<AudioBufferList*>(&output);
+    AudioTimeStamp time{};
+    time.mFlags = kAudioTimeStampSampleTimeValid;
+    time.mSampleTime = request.value("samplePosition", 0.0) + offset;
+    AudioUnitRenderActionFlags flags = 0;
+    const OSStatus status = AudioUnitRender(gUnit, &flags, &time, 0,
+      static_cast<UInt32>(count), outputList);
+    if (status != noErr)
+      throw std::runtime_error("Audio Unit render failed: " + std::to_string(status));
+  }
   return {{"left", outLeft}, {"right", outRight}, {"frames", frames}};
 }
