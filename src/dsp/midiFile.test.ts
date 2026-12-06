@@ -9,7 +9,7 @@ test('Standard MIDI export/import preserves pitches, timing, velocity and tempo'
  ]};
  const bytes=createStandardMidiFile(clip,96,'Cadence Test');
  assert.equal(new TextDecoder().decode(bytes.slice(0,4)),'MThd');
- const data=bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength);
+ const data=bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength) as ArrayBuffer;
  const result=parseStandardMidiFile(data);
  assert.equal(result.tempoBpm,96);assert.equal(result.clips.length,1);assert.equal(result.clips[0].notes.length,2);
  assert.deepEqual(result.clips[0].notes.map(n=>[n.pitch,n.startBeat,n.durationBeats]),[[60,0,1],[67,2.5,.5]]);

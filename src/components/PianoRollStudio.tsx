@@ -8,6 +8,18 @@ interface MidiMessageLike {data:ArrayLike<number>;timeStamp:number;}
 interface MidiInputLike {id:string;name?:string;onmidimessage:((event:MidiMessageLike)=>void)|null;}
 interface MidiAccessLike {inputs:{values():IterableIterator<MidiInputLike>};onstatechange:(()=>void)|null;}
 interface MidiCaptureState {trackId:string;clipId:string;startedAtMs:number;startPlayheadSec:number;held:Map<string,Array<{pitch:number;startBeat:number;velocity:number}>>;}
+interface Props {
+ bpm:number;
+ tracks:Track[];
+ selectedTrackId:string;
+ playheadSec:number;
+ onSelectTrack:(id:string)=>void;
+ onAddMidiTrack:()=>void;
+ onUpdateMidiClips:(id:string,clips:MidiClip[])=>void;
+ onUpdateInstrument:(id:string,instrument:MidiInstrumentState)=>void;
+ onPreviewNote:(id:string,pitch:number)=>void;
+ onImportSample:(id:string,file:File,rootNote:number)=>Promise<void>;
+}
 const LOW=36,HIGH=83,ROW=18,KEYS=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
 const WAVES:MidiInstrumentState['waveform'][]=['sine','triangle','sawtooth','square'];
 const noteName=(pitch:number)=>KEYS[pitch%12]+(Math.floor(pitch/12)-1);
