@@ -169,6 +169,9 @@ public:
     if (component->activateBus(kAudio, kInput, 0, true) != kResultTrue ||
         component->activateBus(kAudio, kOutput, 0, true) != kResultTrue)
       throw std::runtime_error("The VST3 plug-in could not activate its main audio buses.");
+    const int32 eventInputs = component->getBusCount(kEvent, kInput);
+    for (int32 i = 0; i < eventInputs; ++i)
+      component->activateBus(kEvent, kInput, i, true);
 
     processData.processMode = kOffline;
     processData.symbolicSampleSize = kSample32;
@@ -354,6 +357,40 @@ public:
           const auto value = std::clamp(point.at("value").get<double>(), 0.0, 1.0);
           queue->addPoint(static_cast<int32>(absoluteOffset - static_cast<int64_t>(offset)), value, pointIndex);
         }
+      }
+      const auto midiEvents = request.value("events", json::array());
+      for (const auto& midi : midiEvents) {
+        const auto absoluteOffset = midi.value("sampleOffset", static_cast<int64_t>(-1));
+        if (absoluteOffset < static_cast<int64_t>(offset) ||
+            absoluteOffset >= static_cast<int64_t>(offset + count)) continue;
+        Event event{};
+        event.sampleOffset = static_cast<int32>(absoluteOffset - static_cast<int64_t>(offset));
+        const auto eventType = midi.value("type", std::string("noteOn"));
+        const auto pitch = static_cast<int16>(std::clamp(midi.value("pitch", 60), 0, 127));
+        const auto channel = static_cast<int16>(std::clamp(midi.value("channel", 0), 0, 15));
+        const auto velocity = static_cast<float>(std::clamp(midi.value("velocity", 1.0), 0.0, 1.0));
+        const auto noteId = midi.value("noteId", static_cast<int32>(pitch));
+        if (eventType == "noteOff") {
+          event.type = Event::kNoteOffEvent;
+          event.noteOff.channel = channel;
+          event.noteOff.pitch = pitch;
+          event.noteOff.velocity = velocity;
+          event.noteOff.noteId = noteId;
+        } else if (eventType == "polyPressure") {
+          event.type = Event::kPolyPressureEvent;
+          event.polyPressure.channel = channel;
+          event.polyPressure.pitch = pitch;
+          event.polyPressure.pressure = velocity;
+          event.polyPressure.noteId = noteId;
+        } else {
+          event.type = Event::kNoteOnEvent;
+          event.noteOn.channel = channel;
+          event.noteOn.pitch = pitch;
+          event.noteOn.velocity = velocity;
+          event.noteOn.tuning = 0.0f;
+          event.noteOn.noteId = noteId;
+        }
+        events.addEvent(event);
       }
       processData.inputs[0].silenceFlags = 0;
       processData.outputs[0].silenceFlags = 0;
