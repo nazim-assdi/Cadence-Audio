@@ -203,7 +203,7 @@ export function TransportBar({
           <input
             ref={audioInputRef}
             type="file"
-            accept="audio/*,.wav,.mp3,.flac,.ogg,.aac,.m4a"
+            accept="audio/*,video/*,.wav,.mp3,.flac,.ogg,.aac,.m4a,.aif,.aiff,.mp4,.m4v,.mov,.webm,.mkv,.avi"
             className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];

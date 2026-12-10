@@ -44,6 +44,7 @@ import { MixerConsole } from './components/MixerConsole';
 import { GenerativeStudio } from './components/GenerativeStudio';
 import { PianoRollStudio } from './components/PianoRollStudio';
 import { NativePluginHostPanel } from './components/NativePluginHostPanel';
+import { captureVideoAudio, isVideoMediaFile } from './engine/videoAudioImport';
 import { createStarterMidiClip, DEFAULT_MIDI_INSTRUMENT } from './dsp/midiEngine';
 import { RecordStudioPanel } from './components/RecordStudioPanel';
 import { StoreAndBlueprintView } from './components/StoreAndBlueprintView';
@@ -937,46 +938,100 @@ export default function App() {
   };
 
 
-  const handleImportAudioFile = async (file: File) => {
-    try {
-      const buffer = await audioEngine.decodeAudioFile(file, project);
-      const srcId = `src-import-${Date.now()}`;
-      audioEngine.registerSourceBuffer(srcId, buffer);
-      setSources({ ...audioEngine.getAllSources() });
+  const appendImportedAudioBuffer = (
+    file: File,
+    buffer: AudioBuffer,
+    startTimeSec: number,
+    requestedTrackId: string,
+    clipName = file.name,
+  ) => {
+    const currentProject=projectRef.current;
+    const targetTrack=currentProject.tracks.find(track=>track.id===requestedTrackId)??currentProject.tracks[0];
+    if(!targetTrack)throw new Error('Add an audio track before importing media.');
+    const importId='import-'+Date.now()+'-'+Math.floor(Math.random()*1000000);
+    const sourceId='src-'+importId;
+    audioEngine.registerSourceBuffer(sourceId,buffer);
+    setSources({...audioEngine.getAllSources()});
+    const clip:AudioClip={
+      id:'clip-'+importId,sourceId,name:clipName,
+      startTimeSec:Math.max(0,startTimeSec),durationSec:buffer.duration,sourceOffsetSec:0,
+      fadeInSec:0.005,fadeOutSec:0.005,fadeInCurve:'linear',fadeOutCurve:'linear',
+      gainDb:0,timeStretchRate:1,pitchShiftSemitones:0,color:targetTrack.color,origin:'import',
+    };
+    commitProject(prev=>({...prev,tracks:prev.tracks.map(track=>
+      track.id===targetTrack.id?{...track,clips:[...track.clips,clip]}:track)}));
+    setSelectedTrackId(targetTrack.id);
+    setSelectedClipId(clip.id);
+    return {clip,targetTrack};
+  };
 
-      const targetTrack =
-        project.tracks.find((t) => t.id === selectedTrackId) ?? project.tracks[0];
-      if (!targetTrack) return;
+  const handleImportVideoFile = async (
+    file:File,
+    startTimeSec=playheadSec,
+    requestedTrackId=selectedTrackId,
+  ):Promise<void>=>{
+    const currentProject=projectRef.current;
+    const mediaUrl=URL.createObjectURL(file);
+    const previousUrl=currentProject.videoTrack.videoUrl;
+    commitProject(prev=>({...prev,videoTrack:{
+      ...prev.videoTrack,filename:file.name,videoUrl:mediaUrl,visible:true,enabled:true,
+      offsetSec:Math.max(0,startTimeSec),
+    }}));
+    if(previousUrl?.startsWith('blob:'))window.setTimeout(()=>URL.revokeObjectURL(previousUrl),1500);
+    showNotice('Video imported. Extracting its audio track…');
 
-      const clip: AudioClip = {
-        id: `clip-import-${Date.now()}`,
-        sourceId: srcId,
-        name: file.name,
-        startTimeSec: playheadSec,
-        durationSec: buffer.duration,
-        sourceOffsetSec: 0,
-        fadeInSec: 0.02,
-        fadeOutSec: 0.05,
-        fadeInCurve: 'linear',
-        fadeOutCurve: 'linear',
-        gainDb: 0,
-        timeStretchRate: 1.0,
-        pitchShiftSemitones: 0,
-        color: targetTrack.color,
-        origin: 'import',
-      };
-
-      setProject((prev) => ({
-        ...prev,
-        tracks: prev.tracks.map((t) =>
-          t.id === targetTrack.id ? { ...t, clips: [...t.clips, clip] } : t
-        ),
-      }));
-      setSelectedClipId(clip.id);
-      showNotice(`Imported "${file.name}" (${buffer.duration.toFixed(1)}s) to ${targetTrack.name}.`);
-    } catch {
-      showNotice('Could not decode audio file. Ensure WAV, MP3, FLAC, OGG, or AAC format.');
+    try{
+      const context=audioEngine.ensureInitialized(currentProject);
+      const capture=await captureVideoAudio(file,context);
+      const audioBuffer=await audioEngine.decodeAudioData(await capture.audioBlob.arrayBuffer(),currentProject);
+      commitProject(prev=>({...prev,videoTrack:{...prev.videoTrack,durationSec:capture.durationSec}}));
+      let peak=0;
+      for(let channel=0;channel<audioBuffer.numberOfChannels;channel++){
+        const samples=audioBuffer.getChannelData(channel);
+        for(let index=0;index<samples.length;index+=64)peak=Math.max(peak,Math.abs(samples[index]));
+      }
+      if(peak<1e-8){
+        showNotice('Video preview imported, but no audio signal was found in this file.');
+        return;
+      }
+      const {targetTrack}=appendImportedAudioBuffer(
+        file,audioBuffer,startTimeSec,requestedTrackId,file.name.replace(/\.[^.]+$/,'')+' · Audio',
+      );
+      showNotice('Video and audio imported: '+audioBuffer.duration.toFixed(1)+'s of audio added to '+targetTrack.name+'.');
+    }catch(error){
+      const message=error instanceof Error?error.message:'Unknown extraction error.';
+      showNotice('Video preview added, but audio extraction failed: '+message);
     }
+  };
+
+  const handleImportAudioFile = async (
+    file:File,
+    startTimeSec=playheadSec,
+    requestedTrackId=selectedTrackId,
+  ):Promise<void>=>{
+    if(isVideoMediaFile(file)){
+      await handleImportVideoFile(file,startTimeSec,requestedTrackId);
+      return;
+    }
+    try{
+      const buffer=await audioEngine.decodeAudioFile(file,projectRef.current);
+      const {clip,targetTrack}=appendImportedAudioBuffer(file,buffer,startTimeSec,requestedTrackId);
+      showNotice('Imported "'+file.name+'" ('+buffer.duration.toFixed(1)+'s) to '+targetTrack.name+'.');
+      setSelectedClipId(clip.id);
+    }catch(error){
+      showNotice(error instanceof Error?'Could not import audio: '+error.message:'Could not decode this audio file. Use WAV, MP3, FLAC, OGG, AAC or M4A.');
+    }
+  };
+
+  const handleImportFiles = async (
+    files:File[],
+    startTimeSec:number,
+    targetTrackId:string,
+  ):Promise<void>=>{
+    const supported=files.filter(file=>isVideoMediaFile(file)||file.type.toLowerCase().startsWith('audio/')||
+      /\.(wav|mp3|flac|ogg|aac|m4a|aif|aiff)$/i.test(file.name));
+    if(!supported.length){showNotice('Drop audio or video files onto an audio track to import them.');return;}
+    for(const file of supported)await handleImportAudioFile(file,startTimeSec,targetTrackId);
   };
 
   const handleSaveProjectJson = async () => {
@@ -1526,6 +1581,7 @@ export default function App() {
               }
               onSeekPlayhead={handleSeekPlayhead}
               onPlaceFoleyAtHitpoint={handlePlaceFoleyAtHitpoint}
+              onImportVideo={(file)=>void handleImportVideoFile(file,playheadSec,selectedTrackId)}
             />
             <div className="flex-1 min-h-0 flex overflow-hidden">
               <TrackHeaderList
@@ -1567,6 +1623,7 @@ export default function App() {
                 onNormalizeClip={handleNormalizeClip}
                 onReverseClip={handleReverseClip}
                 onAddAutomationPoint={handleAddAutomationPoint}
+                onImportFiles={handleImportFiles}
               />
             </div>
           </div>

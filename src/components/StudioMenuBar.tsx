@@ -157,7 +157,7 @@ export function StudioMenuBar({
                   </button>
                   <div className="my-1.5 border-t border-white/[0.1]" />
                   <button type="button" role="menuitem" className={itemClass()} onClick={() => runAction(openAudioPicker)}>
-                    <span>Import Audio…</span>
+                    <span>Import Audio / Video…</span>
                   </button>
                   <button type="button" role="menuitem" className={itemClass()} onClick={() => runAction(onOpenExport)}>
                     <span>Export / Render…</span>
@@ -260,7 +260,7 @@ export function StudioMenuBar({
       <input
         ref={audioInputRef}
         type="file"
-        accept="audio/*,.wav,.mp3,.flac,.ogg,.aac,.m4a"
+        accept="audio/*,video/*,.wav,.mp3,.flac,.ogg,.aac,.m4a,.aif,.aiff,.mp4,.m4v,.mov,.webm,.mkv,.avi"
         className="hidden"
         onChange={(event) => {
           const file = event.target.files?.[0];
