@@ -44,7 +44,7 @@ import { MixerConsole } from './components/MixerConsole';
 import { GenerativeStudio } from './components/GenerativeStudio';
 import { PianoRollStudio } from './components/PianoRollStudio';
 import { NativePluginHostPanel } from './components/NativePluginHostPanel';
-import { captureVideoAudio, isVideoMediaFile } from './engine/videoAudioImport';
+import { extractVideoAudio, isVideoMediaFile } from './engine/videoAudioImport';
 import { createStarterMidiClip, DEFAULT_MIDI_INSTRUMENT } from './dsp/midiEngine';
 import { RecordStudioPanel } from './components/RecordStudioPanel';
 import { StoreAndBlueprintView } from './components/StoreAndBlueprintView';
@@ -991,13 +991,18 @@ export default function App() {
       offsetSec:Math.max(0,startTimeSec),
     }}));
     if(previousUrl?.startsWith('blob:'))window.setTimeout(()=>URL.revokeObjectURL(previousUrl),1500);
-    showNotice('Video imported. Extracting its audio track…');
+    showNotice('Video imported. Extracting its audio track with FFmpeg…');
 
     try{
-      const context=audioEngine.ensureInitialized(currentProject);
-      const capture=await captureVideoAudio(file,context);
-      const audioBuffer=await audioEngine.decodeAudioData(await capture.audioBlob.arrayBuffer(),currentProject);
-      commitProject(prev=>({...prev,videoTrack:{...prev.videoTrack,durationSec:capture.durationSec}}));
+      const desktopBridge = (window as unknown as {
+        cadenceDesktop?: { extractVideoAudio?: (selectedFile: File) => Promise<{ wavData: Uint8Array }> };
+      }).cadenceDesktop;
+      if (!desktopBridge?.extractVideoAudio) {
+        throw new Error('Fast video audio extraction is available in the packaged desktop app.');
+      }
+      const audioBlob=await extractVideoAudio(file,desktopBridge);
+      const audioBuffer=await audioEngine.decodeAudioData(await audioBlob.arrayBuffer(),currentProject);
+      commitProject(prev=>({...prev,videoTrack:{...prev.videoTrack,durationSec:audioBuffer.duration}}));
       let peak=0;
       for(let channel=0;channel<audioBuffer.numberOfChannels;channel++){
         const samples=audioBuffer.getChannelData(channel);
