@@ -6,6 +6,7 @@ import type {
   GridSnap,
   MasterBusState,
   MeterSnapshot,
+  NativePluginSlot,
   RecordedTake,
   RecordingConfig,
   Track,
@@ -18,6 +19,7 @@ import { createDefaultTrackFx, createInitialProject, normalizeProjectFx } from '
 import { audioEngine } from './engine/audioEngine';
 import { separateStemsMidSide } from './dsp/midSide';
 import { splitClipAtTime } from './engine/timelineMath';
+import { buildNativePluginAutomationEvents, buildNativeMidiRenderPlan, compensatePluginLatency } from './dsp/nativePluginRack';
 import { scanProjectCopyright } from './dsp/fingerprintScanner';
 import { createProjectArchive, isDawProject, loadProjectArchive } from './dsp/projectArchive';
 import { generateMidiToVocalGuide, generatePromptAudioBuffer } from './engine/generativeAudio';
@@ -42,6 +44,7 @@ import { MixerConsole } from './components/MixerConsole';
 import { GenerativeStudio } from './components/GenerativeStudio';
 import { PianoRollStudio } from './components/PianoRollStudio';
 import { NativePluginHostPanel } from './components/NativePluginHostPanel';
+import { captureVideoAudio, isVideoMediaFile } from './engine/videoAudioImport';
 import { createStarterMidiClip, DEFAULT_MIDI_INSTRUMENT } from './dsp/midiEngine';
 import { RecordStudioPanel } from './components/RecordStudioPanel';
 import { StoreAndBlueprintView } from './components/StoreAndBlueprintView';
@@ -116,6 +119,7 @@ export default function App() {
   isInputMonitoringRef.current = isInputMonitoring;
   const countInTimerRef = useRef<number | null>(null);
   const punchStoppingRef = useRef(false);
+  const loopRestartingRef = useRef(false);
   const lastHistoryCommitRef = useRef<number>(0);
 
   const commitProject = useCallback(
@@ -157,8 +161,16 @@ export default function App() {
         punchStoppingRef.current = true;
         void handleToggleRecord();
       } else if (isPlaying && proj.loopEnabled && current >= proj.loopEndSec && !isRecording) {
-        setPlayheadSec(proj.loopStartSec);
-        void audioEngine.play(proj, proj.loopStartSec);
+        if(!loopRestartingRef.current){
+          loopRestartingRef.current=true;
+          setPlayheadSec(proj.loopStartSec);
+          void audioEngine.play(proj,proj.loopStartSec)
+            .catch(()=>{
+              audioEngine.stop();
+              setIsPlaying(false);
+            })
+            .finally(()=>{loopRestartingRef.current=false;});
+        }
       } else {
         setPlayheadSec(current);
       }
@@ -209,14 +221,16 @@ export default function App() {
       setIsPlaying(false);
       setPlayheadSec(pauseAt);
     } else {
-      await audioEngine.play(projectRef.current, playheadSec);
-      setSources({ ...audioEngine.getAllSources() });
+      const started=await audioEngine.play(projectRef.current,playheadSec);
+      if(!started)return;
+      setSources({...audioEngine.getAllSources()});
       setIsPlaying(true);
     }
   }, [isPlaying, playheadSec]);
 
   const handleStop = () => {
     audioEngine.stop();
+    loopRestartingRef.current=false;
     setIsPlaying(false);
     if (isRecording) {
       void handleToggleRecord();
@@ -227,6 +241,7 @@ export default function App() {
   const handleRewind = () => {
     const wasPlaying = isPlaying;
     audioEngine.stop();
+    loopRestartingRef.current=false;
     setPlayheadSec(0);
     if (wasPlaying) {
       void audioEngine.play(project, 0);
@@ -246,7 +261,8 @@ export default function App() {
     punchStoppingRef.current = false;
     try {
       if (!isPlaying) {
-        await audioEngine.play(proj, startAtSec);
+        const started=await audioEngine.play(proj,startAtSec);
+        if(!started)return;
         setIsPlaying(true);
       }
       await audioEngine.startMicrophoneRecording(proj, startAtSec, cfg);
@@ -698,93 +714,337 @@ export default function App() {
     }:track)}));
   };
 
-  const handleRenderThroughNativePlugin = async (file:File,format:'VST3'|'AU'):Promise<void> => {
+  const handleRenderThroughNativePlugin = async (file:File,rack:NativePluginSlot[]):Promise<void> => {
     const bridge=window.cadenceDesktop;
     if(!bridge?.nativePluginRequest)throw new Error('Native plugin bridge is unavailable. Use the packaged desktop app.');
+    const enabledRack=rack.filter(slot=>slot.enabled);
+    if(!enabledRack.length)throw new Error('Enable at least one native plug-in in the selected track rack.');
+
     const currentProject=projectRef.current;
-    const source=await audioEngine.decodeAudioFile(file,currentProject);
-    const inputL=source.getChannelData(0);
-    const inputR=source.numberOfChannels>1?source.getChannelData(1):inputL;
-    const outputL=new Float32Array(source.length);
-    const outputR=new Float32Array(source.length);
-    const command=format==='VST3'?'process-vst3':'process-au';
-    const blockSize=48000;
-    for(let offset=0;offset<source.length;offset+=blockSize){
-      const end=Math.min(source.length,offset+blockSize);
-      const response=await bridge.nativePluginRequest({
-        command,
-        left:Array.from(inputL.subarray(offset,end)),
-        right:Array.from(inputR.subarray(offset,end)),
-        samplePosition:offset,
+    const decoded=await audioEngine.decodeAudioFile(file,currentProject);
+    const nativeRate=48000;
+    const resampleFrames=Math.max(1,Math.ceil(decoded.duration*nativeRate));
+    const resampler=new OfflineAudioContext(2,resampleFrames,nativeRate);
+    const resampleSource=resampler.createBufferSource();
+    resampleSource.buffer=decoded;
+    resampleSource.connect(resampler.destination);
+    resampleSource.start(0);
+    let working=await resampler.startRendering();
+    let updatedRack=[...rack];
+
+    const runNativeSlot=async(slot:NativePluginSlot):Promise<AudioBuffer>=>{
+      const command=slot.format==='VST3'?'process-vst3':'process-au';
+      const openCommand=slot.format==='VST3'?'open-vst3':'open-au';
+      const closeCommand=slot.format==='VST3'?'close-vst3':'close-au';
+      const opened=await bridge.nativePluginRequest({
+        command:openCommand,
+        ...(slot.format==='VST3'
+          ?{path:slot.path,classId:slot.classId,instanceId:slot.id}
+          :{type:slot.componentType,subtype:slot.subtype,manufacturer:slot.manufacturer}),
       });
-      if(!response||!Array.isArray(response.left)||!Array.isArray(response.right)||
-        response.left.length!==end-offset||response.right.length!==end-offset){
-        throw new Error('Native plugin host returned an invalid audio block.');
+      try{
+        if(slot.format==='VST3'&&(slot.componentState||slot.controllerState)){
+          await bridge.nativePluginRequest({command:'set-state-vst3',instanceId:slot.id,
+            componentState:slot.componentState??'',controllerState:slot.controllerState??''});
+        }else if(slot.format==='AU'&&slot.componentState){
+          await bridge.nativePluginRequest({command:'set-au-state',state:slot.componentState});
+        }
+        for(const [id,value] of Object.entries(slot.parameters??{})){
+          await bridge.nativePluginRequest({
+            command:slot.format==='VST3'?'set-vst3-parameter':'set-au-parameter',
+            ...(slot.format==='VST3'?{instanceId:slot.id}:{}),id:Number(id),value,
+          });
+        }
+
+        const inputL=working.getChannelData(0);
+        const inputR=working.numberOfChannels>1?working.getChannelData(1):inputL;
+        const outputL=new Float32Array(working.length);
+        const outputR=new Float32Array(working.length);
+        const automation=buildNativePluginAutomationEvents(
+          slot.automation??{},playheadSec,working.duration,nativeRate
+        );
+        const blockSize=48000;
+        for(let offset=0;offset<working.length;offset+=blockSize){
+          const end=Math.min(working.length,offset+blockSize);
+          const blockAutomation=automation
+            .filter(point=>point.sampleOffset>=offset&&point.sampleOffset<end)
+            .map(point=>({...point,sampleOffset:point.sampleOffset-offset}));
+          const response=await bridge.nativePluginRequest({
+            command,...(slot.format==='VST3'?{instanceId:slot.id}:{}),
+            left:Array.from(inputL.subarray(offset,end)),
+            right:Array.from(inputR.subarray(offset,end)),
+            samplePosition:offset,
+            automation:blockAutomation,
+          });
+          if(!response||!Array.isArray(response.left)||!Array.isArray(response.right)||
+            response.left.length!==end-offset||response.right.length!==end-offset){
+            throw new Error(slot.name+' returned an invalid native audio block.');
+          }
+          outputL.set(response.left,offset);
+          outputR.set(response.right,offset);
+        }
+
+        const latency=Math.max(0,Math.min(nativeRate*2,Number(opened?.latencySamples??slot.latencySamples??0)));
+        const rawTail=Number(opened?.tailSamples??slot.tailSamples??0);
+        const tailFrames=Number.isFinite(rawTail)&&rawTail>0&&rawTail<nativeRate*20?Math.floor(rawTail):0;
+        const drainFrames=latency+tailFrames;
+        const combinedL=new Float32Array(working.length+drainFrames);
+        const combinedR=new Float32Array(working.length+drainFrames);
+        combinedL.set(outputL);combinedR.set(outputR);
+        for(let offset=0;offset<drainFrames;offset+=blockSize){
+          const count=Math.min(blockSize,drainFrames-offset);
+          const zeros=new Array<number>(count).fill(0);
+          const response=await bridge.nativePluginRequest({
+            command,...(slot.format==='VST3'?{instanceId:slot.id}:{}),
+            left:zeros,right:zeros,samplePosition:working.length+offset,
+          });
+          if(!response||!Array.isArray(response.left)||!Array.isArray(response.right)||
+            response.left.length!==count||response.right.length!==count){
+            throw new Error(slot.name+' returned an invalid latency/tail flush block.');
+          }
+          combinedL.set(response.left,working.length+offset);
+          combinedR.set(response.right,working.length+offset);
+        }
+
+        const aligned=compensatePluginLatency(combinedL,combinedR,latency);
+        const alignedLength=aligned.left.length;
+        const context=audioEngine.ensureInitialized(currentProject);
+        const rendered=context.createBuffer(2,alignedLength,nativeRate);
+        rendered.getChannelData(0).set(aligned.left);
+        rendered.getChannelData(1).set(aligned.right);
+
+        let nextSlot=slot;
+        if(slot.format==='VST3'){
+          const state=await bridge.nativePluginRequest({command:'get-state-vst3',instanceId:slot.id});
+          nextSlot={...slot,componentState:state.componentState,controllerState:state.controllerState,
+            latencySamples:latency,tailSamples:tailFrames};
+        }else{
+          nextSlot={...slot,latencySamples:latency,tailSamples:tailFrames};
+        }
+        updatedRack=updatedRack.map(item=>item.id===slot.id?nextSlot:item);
+        return rendered;
+      }finally{
+        try{await bridge.nativePluginRequest({command:closeCommand,...(slot.format==='VST3'?{instanceId:slot.id}:{})});}catch{}
       }
-      outputL.set(response.left,offset);
-      outputR.set(response.right,offset);
+    };
+
+    for(const slot of enabledRack){
+      working=await runNativeSlot(slot);
     }
-    const context=audioEngine.ensureInitialized(currentProject);
-    const rendered=context.createBuffer(2,source.length,source.sampleRate);
-    rendered.getChannelData(0).set(outputL);
-    rendered.getChannelData(1).set(outputR);
-    const sourceId='src-native-plugin-'+Date.now();
-    audioEngine.registerSourceBuffer(sourceId,rendered);
+
+    const sourceId='src-native-rack-'+Date.now();
+    audioEngine.registerSourceBuffer(sourceId,working);
     setSources({...audioEngine.getAllSources()});
     const target=currentProject.tracks.find(item=>item.id===selectedTrackId)||currentProject.tracks[0];
-    if(!target)throw new Error('Create an audio track before rendering through a native plug-in.');
+    if(!target)throw new Error('Create or select an audio track before processing.');
     const clip:AudioClip={
-      id:'clip-native-plugin-'+Date.now(),sourceId,
-      name:file.name.replace(/\.[^.]+$/,'')+' - '+format+' processed',
-      startTimeSec:playheadSec,durationSec:rendered.duration,sourceOffsetSec:0,
+      id:'clip-native-rack-'+Date.now(),sourceId,
+      name:file.name.replace(/\.[^.]+$/,'')+' - Native Rack',
+      startTimeSec:playheadSec,durationSec:working.duration,sourceOffsetSec:0,
       fadeInSec:0.01,fadeOutSec:0.03,fadeInCurve:'linear',fadeOutCurve:'linear',
       gainDb:0,timeStretchRate:1,pitchShiftSemitones:0,color:target.color,origin:'stem-dsp',
     };
-    commitProject(prev=>({...prev,tracks:prev.tracks.map(item=>item.id===target.id?{...item,clips:[...item.clips,clip]}:item)}));
+    commitProject(prev=>({...prev,tracks:prev.tracks.map(item=>item.id===target.id
+      ?{...item,nativePluginRack:updatedRack,clips:[...item.clips,clip]}:item)}));
     setSelectedClipId(clip.id);
-    showNotice('Rendered '+file.name+' through the native '+format+' host and added a new processed clip.');
+    showNotice('Rendered '+file.name+' through '+enabledRack.length+' native insert(s), latency-aligned and added to '+target.name+'.');
+  };
+ 
+  const handleRenderMidiInstrument = async (slot:NativePluginSlot):Promise<void> => {
+    const bridge=window.cadenceDesktop;
+    if(!bridge?.nativePluginRequest)throw new Error('Native plugin bridge is unavailable. Use the packaged desktop app.');
+    if(slot.format!=='VST3')throw new Error('MIDI instrument rendering currently requires a VST3 instrument.');
+    const currentProject=projectRef.current;
+    const target=currentProject.tracks.find(track=>track.id===selectedTrackId);
+    if(!target)throw new Error('Select the MIDI instrument track first.');
+    const midiClips=target.midiClips??[];
+    if(!midiClips.some(clip=>clip.notes.length))throw new Error('This MIDI track has no notes to render.');
+
+    const nativeRate=48000;
+    const renderPlan=buildNativeMidiRenderPlan(target.midiClips??[],currentProject.bpm,nativeRate,.25);
+    const events=renderPlan.events;
+    const frames=renderPlan.frames;
+    if(!events.length||!frames)throw new Error('No valid MIDI note events were found.');
+    if(frames>nativeRate*60*15)throw new Error('This MIDI arrangement exceeds the 15-minute native instrument render limit.');
+    const automation=buildNativePluginAutomationEvents(slot.automation??{},0,frames/nativeRate,nativeRate);
+    const bridgeSlotId=slot.id;
+    let opened=false;
+    try{
+      const openedInfo=await bridge.nativePluginRequest({
+        command:'open-vst3',instanceId:bridgeSlotId,path:slot.path,classId:slot.classId,
+      });
+      opened=true;
+      if(!openedInfo?.instrument)throw new Error('The selected VST3 module is an audio effect, not a MIDI instrument. Scan and choose an instrument/synth plug-in.');
+      if(slot.componentState||slot.controllerState){
+        await bridge.nativePluginRequest({command:'set-state-vst3',instanceId:bridgeSlotId,
+          componentState:slot.componentState??'',controllerState:slot.controllerState??''});
+      }
+      for(const [id,value] of Object.entries(slot.parameters??{})){
+        await bridge.nativePluginRequest({command:'set-vst3-parameter',instanceId:bridgeSlotId,id:Number(id),value});
+      }
+
+      const left=new Float32Array(frames),right=new Float32Array(frames);
+      const blockSize=48000;
+      for(let offset=0;offset<frames;offset+=blockSize){
+        const end=Math.min(frames,offset+blockSize);
+        const blockEvents=events
+          .filter(event=>event.sampleOffset>=offset&&event.sampleOffset<end)
+          .map(event=>({...event,sampleOffset:event.sampleOffset-offset}));
+        const blockAutomation=automation
+          .filter(point=>point.sampleOffset>=offset&&point.sampleOffset<end)
+          .map(point=>({...point,sampleOffset:point.sampleOffset-offset}));
+        const count=end-offset;
+        const response=await bridge.nativePluginRequest({
+          command:'render-midi-vst3',instanceId:bridgeSlotId,frames:count,bpm:currentProject.bpm,
+          events:blockEvents,automation:blockAutomation,
+        });
+        if(!response||!Array.isArray(response.left)||!Array.isArray(response.right)||
+          response.left.length!==count||response.right.length!==count){
+          throw new Error(slot.name+' returned an invalid MIDI instrument audio block.');
+        }
+        left.set(response.left,offset);right.set(response.right,offset);
+      }
+
+      const latency=Math.max(0,Math.min(nativeRate*2,Number(openedInfo.latencySamples??slot.latencySamples??0)));
+      const rawTail=Number(openedInfo.tailSamples??slot.tailSamples??0);
+      const tailFrames=Number.isFinite(rawTail)&&rawTail>0&&rawTail<nativeRate*20?Math.floor(rawTail):0;
+      const drainFrames=latency+tailFrames;
+      const flushedLeft=new Float32Array(frames+drainFrames);
+      const flushedRight=new Float32Array(frames+drainFrames);
+      flushedLeft.set(left);flushedRight.set(right);
+      for(let offset=0;offset<drainFrames;offset+=blockSize){
+        const count=Math.min(blockSize,drainFrames-offset);
+        const response=await bridge.nativePluginRequest({
+          command:'render-midi-vst3',instanceId:bridgeSlotId,frames:count,bpm:currentProject.bpm,events:[],automation:[],
+        });
+        if(!response||!Array.isArray(response.left)||!Array.isArray(response.right)||
+          response.left.length!==count||response.right.length!==count){
+          throw new Error(slot.name+' returned an invalid instrument tail block.');
+        }
+        flushedLeft.set(response.left,frames+offset);flushedRight.set(response.right,frames+offset);
+      }
+      const aligned=compensatePluginLatency(flushedLeft,flushedRight,latency);
+      const audioContext=audioEngine.ensureInitialized(currentProject);
+      const rendered=audioContext.createBuffer(2,aligned.left.length,nativeRate);
+      rendered.getChannelData(0).set(aligned.left);rendered.getChannelData(1).set(aligned.right);
+      const sourceId='src-native-instrument-'+Date.now();
+      audioEngine.registerSourceBuffer(sourceId,rendered);
+      setSources({...audioEngine.getAllSources()});
+      const clip:AudioClip={
+        id:'clip-native-instrument-'+Date.now(),sourceId,
+        name:slot.name+' - MIDI Render',startTimeSec:0,durationSec:rendered.duration,sourceOffsetSec:0,
+        fadeInSec:0,fadeOutSec:0,fadeInCurve:'linear',fadeOutCurve:'linear',
+        gainDb:0,timeStretchRate:1,pitchShiftSemitones:0,color:target.color,origin:'stem-dsp',
+      };
+      let savedState:{componentState?:string;controllerState?:string}={};
+      try{savedState=await bridge.nativePluginRequest({command:'get-state-vst3',instanceId:bridgeSlotId});}catch{}
+      commitProject(prev=>({...prev,tracks:prev.tracks.map(track=>track.id===target.id?{
+        ...track,
+        nativeInstrument:{...slot,...savedState,latencySamples:latency,tailSamples:tailFrames},
+        clips:[...track.clips,clip],
+      }:track)}));
+      setSelectedClipId(clip.id);
+      showNotice('Rendered '+events.length+' MIDI note events through '+slot.name+' and added the audio clip to '+target.name+'.');
+    }finally{
+      if(opened){try{await bridge.nativePluginRequest({command:'close-vst3',instanceId:bridgeSlotId});}catch{}}
+    }
   };
 
-  const handleImportAudioFile = async (file: File) => {
-    try {
-      const buffer = await audioEngine.decodeAudioFile(file, project);
-      const srcId = `src-import-${Date.now()}`;
-      audioEngine.registerSourceBuffer(srcId, buffer);
-      setSources({ ...audioEngine.getAllSources() });
 
-      const targetTrack =
-        project.tracks.find((t) => t.id === selectedTrackId) ?? project.tracks[0];
-      if (!targetTrack) return;
+  const appendImportedAudioBuffer = (
+    file: File,
+    buffer: AudioBuffer,
+    startTimeSec: number,
+    requestedTrackId: string,
+    clipName = file.name,
+  ) => {
+    const currentProject=projectRef.current;
+    const targetTrack=currentProject.tracks.find(track=>track.id===requestedTrackId)??currentProject.tracks[0];
+    if(!targetTrack)throw new Error('Add an audio track before importing media.');
+    const importId='import-'+Date.now()+'-'+Math.floor(Math.random()*1000000);
+    const sourceId='src-'+importId;
+    audioEngine.registerSourceBuffer(sourceId,buffer);
+    setSources({...audioEngine.getAllSources()});
+    const clip:AudioClip={
+      id:'clip-'+importId,sourceId,name:clipName,
+      startTimeSec:Math.max(0,startTimeSec),durationSec:buffer.duration,sourceOffsetSec:0,
+      fadeInSec:0.005,fadeOutSec:0.005,fadeInCurve:'linear',fadeOutCurve:'linear',
+      gainDb:0,timeStretchRate:1,pitchShiftSemitones:0,color:targetTrack.color,origin:'import',
+    };
+    commitProject(prev=>({...prev,tracks:prev.tracks.map(track=>
+      track.id===targetTrack.id?{...track,clips:[...track.clips,clip]}:track)}));
+    setSelectedTrackId(targetTrack.id);
+    setSelectedClipId(clip.id);
+    return {clip,targetTrack};
+  };
 
-      const clip: AudioClip = {
-        id: `clip-import-${Date.now()}`,
-        sourceId: srcId,
-        name: file.name,
-        startTimeSec: playheadSec,
-        durationSec: buffer.duration,
-        sourceOffsetSec: 0,
-        fadeInSec: 0.02,
-        fadeOutSec: 0.05,
-        fadeInCurve: 'linear',
-        fadeOutCurve: 'linear',
-        gainDb: 0,
-        timeStretchRate: 1.0,
-        pitchShiftSemitones: 0,
-        color: targetTrack.color,
-        origin: 'import',
-      };
+  const handleImportVideoFile = async (
+    file:File,
+    startTimeSec=playheadSec,
+    requestedTrackId=selectedTrackId,
+  ):Promise<void>=>{
+    const currentProject=projectRef.current;
+    const mediaUrl=URL.createObjectURL(file);
+    const previousUrl=currentProject.videoTrack.videoUrl;
+    commitProject(prev=>({...prev,videoTrack:{
+      ...prev.videoTrack,filename:file.name,videoUrl:mediaUrl,visible:true,enabled:true,
+      offsetSec:Math.max(0,startTimeSec),
+    }}));
+    if(previousUrl?.startsWith('blob:'))window.setTimeout(()=>URL.revokeObjectURL(previousUrl),1500);
+    showNotice('Video imported. Extracting its audio track…');
 
-      setProject((prev) => ({
-        ...prev,
-        tracks: prev.tracks.map((t) =>
-          t.id === targetTrack.id ? { ...t, clips: [...t.clips, clip] } : t
-        ),
-      }));
-      setSelectedClipId(clip.id);
-      showNotice(`Imported "${file.name}" (${buffer.duration.toFixed(1)}s) to ${targetTrack.name}.`);
-    } catch {
-      showNotice('Could not decode audio file. Ensure WAV, MP3, FLAC, OGG, or AAC format.');
+    try{
+      const context=audioEngine.ensureInitialized(currentProject);
+      const capture=await captureVideoAudio(file,context);
+      const audioBuffer=await audioEngine.decodeAudioData(await capture.audioBlob.arrayBuffer(),currentProject);
+      commitProject(prev=>({...prev,videoTrack:{...prev.videoTrack,durationSec:capture.durationSec}}));
+      let peak=0;
+      for(let channel=0;channel<audioBuffer.numberOfChannels;channel++){
+        const samples=audioBuffer.getChannelData(channel);
+        for(let index=0;index<samples.length;index+=64)peak=Math.max(peak,Math.abs(samples[index]));
+      }
+      if(peak<1e-8){
+        showNotice('Video preview imported, but no audio signal was found in this file.');
+        return;
+      }
+      const {targetTrack}=appendImportedAudioBuffer(
+        file,audioBuffer,startTimeSec,requestedTrackId,file.name.replace(/\.[^.]+$/,'')+' · Audio',
+      );
+      showNotice('Video and audio imported: '+audioBuffer.duration.toFixed(1)+'s of audio added to '+targetTrack.name+'.');
+    }catch(error){
+      const message=error instanceof Error?error.message:'Unknown extraction error.';
+      showNotice('Video preview added, but audio extraction failed: '+message);
     }
+  };
+
+  const handleImportAudioFile = async (
+    file:File,
+    startTimeSec=playheadSec,
+    requestedTrackId=selectedTrackId,
+  ):Promise<void>=>{
+    if(isVideoMediaFile(file)){
+      await handleImportVideoFile(file,startTimeSec,requestedTrackId);
+      return;
+    }
+    try{
+      const buffer=await audioEngine.decodeAudioFile(file,projectRef.current);
+      const {clip,targetTrack}=appendImportedAudioBuffer(file,buffer,startTimeSec,requestedTrackId);
+      showNotice('Imported "'+file.name+'" ('+buffer.duration.toFixed(1)+'s) to '+targetTrack.name+'.');
+      setSelectedClipId(clip.id);
+    }catch(error){
+      showNotice(error instanceof Error?'Could not import audio: '+error.message:'Could not decode this audio file. Use WAV, MP3, FLAC, OGG, AAC or M4A.');
+    }
+  };
+
+  const handleImportFiles = async (
+    files:File[],
+    startTimeSec:number,
+    targetTrackId:string,
+  ):Promise<void>=>{
+    const supported=files.filter(file=>isVideoMediaFile(file)||file.type.toLowerCase().startsWith('audio/')||
+      /\.(wav|mp3|flac|ogg|aac|m4a|aif|aiff)$/i.test(file.name));
+    if(!supported.length){showNotice('Drop audio or video files onto an audio track to import them.');return;}
+    for(const file of supported)await handleImportAudioFile(file,startTimeSec,targetTrackId);
   };
 
   const handleSaveProjectJson = async () => {
@@ -1334,6 +1594,7 @@ export default function App() {
               }
               onSeekPlayhead={handleSeekPlayhead}
               onPlaceFoleyAtHitpoint={handlePlaceFoleyAtHitpoint}
+              onImportVideo={(file)=>void handleImportVideoFile(file,playheadSec,selectedTrackId)}
             />
             <div className="flex-1 min-h-0 flex overflow-hidden">
               <TrackHeaderList
@@ -1375,6 +1636,7 @@ export default function App() {
                 onNormalizeClip={handleNormalizeClip}
                 onReverseClip={handleReverseClip}
                 onAddAutomationPoint={handleAddAutomationPoint}
+                onImportFiles={handleImportFiles}
               />
             </div>
           </div>
@@ -1500,6 +1762,14 @@ export default function App() {
 
         {activeView === 'plugins' && (
           <NativePluginHostPanel
+            rack={project.tracks.find(track=>track.id===selectedTrackId)?.nativePluginRack??[]}
+            instrument={project.tracks.find(track=>track.id===selectedTrackId)?.nativeInstrument}
+            playheadSec={playheadSec}
+            onRackChange={(rack)=>commitProject(prev=>({...prev,tracks:prev.tracks.map(track=>
+              track.id===selectedTrackId?{...track,nativePluginRack:rack}:track)}))}
+            onInstrumentChange={(instrument)=>commitProject(prev=>({...prev,tracks:prev.tracks.map(track=>
+              track.id===selectedTrackId?{...track,nativeInstrument:instrument}:track)}))}
+            onRenderMidiInstrument={handleRenderMidiInstrument}
             onProcessAudioFile={handleRenderThroughNativePlugin}
           />
         )}

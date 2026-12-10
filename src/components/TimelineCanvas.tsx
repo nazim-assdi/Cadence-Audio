@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from 'react';
 import { Scissors, Trash2, Copy, ArrowLeftRight, Sparkles } from 'lucide-react';
 import type {
   AudioClip,
@@ -38,6 +38,7 @@ interface TimelineCanvasProps {
   onNormalizeClip: (trackId: string, clipId: string) => void;
   onReverseClip: (trackId: string, clipId: string) => void;
   onAddAutomationPoint: (trackId: string, timeSec: number, value01: number) => void;
+  onImportFiles: (files:File[], startTimeSec:number, targetTrackId:string) => Promise<void>;
 }
 
 interface PeakCacheEntry {
@@ -73,12 +74,14 @@ export function TimelineCanvas({
   onNormalizeClip,
   onReverseClip,
   onAddAutomationPoint,
+  onImportFiles,
 }: TimelineCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const peakCacheRef = useRef<Map<string, PeakCacheEntry>>(new Map());
   const dropTargetTrackRef = useRef<string | null>(null);
   const [dropTargetTrackId, setDropTargetTrackId] = useState<string | null>(null);
+  const [isExternalFileDrag, setIsExternalFileDrag] = useState(false);
 
   const [dragState, setDragState] = useState<{
     mode: 'move' | 'trim-start' | 'trim-end' | 'slip' | 'fade-in' | 'fade-out' | 'scrub';
@@ -474,6 +477,43 @@ export function TimelineCanvas({
     return null;
   };
 
+  const isExternalMediaDrag = (event:ReactDragEvent<HTMLDivElement>) =>
+    Array.from(event.dataTransfer.types).includes('Files');
+
+  const handleExternalDragEnter = (event:ReactDragEvent<HTMLDivElement>) => {
+    if(!isExternalMediaDrag(event))return;
+    event.preventDefault();
+    setIsExternalFileDrag(true);
+  };
+
+  const handleExternalDragOver = (event:ReactDragEvent<HTMLDivElement>) => {
+    if(!isExternalMediaDrag(event))return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect='copy';
+    setIsExternalFileDrag(true);
+  };
+
+  const handleExternalDragLeave = (event:ReactDragEvent<HTMLDivElement>) => {
+    const related=event.relatedTarget;
+    if(related instanceof Node&&event.currentTarget.contains(related))return;
+    setIsExternalFileDrag(false);
+  };
+
+  const handleExternalDrop = (event:ReactDragEvent<HTMLDivElement>) => {
+    if(!isExternalMediaDrag(event))return;
+    event.preventDefault();
+    event.stopPropagation();
+    setIsExternalFileDrag(false);
+    const files=Array.from(event.dataTransfer.files);
+    if(!files.length)return;
+    const hit=hitTest(event.clientX,event.clientY);
+    const targetTrackId=hit&&(hit.zone==='track'||hit.zone==='automation')
+      ?hit.track.id:selectedTrackId;
+    const dropTime=hit?hit.timeSec:playheadSec;
+    const snappedTime=snapTimeToGrid(Math.max(0,dropTime),bpm,gridSnap,timeSigNum);
+    void onImportFiles(files,snappedTime,targetTrackId);
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const hit = hitTest(e.clientX, e.clientY);
     if (!hit) return;
@@ -667,7 +707,14 @@ export function TimelineCanvas({
 
   return (
     <div className="flex-1 min-w-0 flex flex-col bg-[#242720]">
-      <div ref={containerRef} className="flex-1 overflow-auto relative">
+      <div
+        ref={containerRef}
+        className="flex-1 overflow-auto relative"
+        onDragEnter={handleExternalDragEnter}
+        onDragOver={handleExternalDragOver}
+        onDragLeave={handleExternalDragLeave}
+        onDrop={handleExternalDrop}
+      >
         <canvas
           ref={canvasRef}
           data-testid="timeline-canvas"
@@ -684,6 +731,11 @@ export function TimelineCanvas({
               : 'cursor-default'
           }`}
         />
+        {isExternalFileDrag&&(
+          <div className="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-xl border-2 border-dashed border-[#D09A64] bg-[#1D211B]/90 text-sm font-semibold text-[#F0D0A9] shadow-2xl">
+            Drop audio or video here to add it at this timeline position
+          </div>
+        )}
       </div>
 
       {/* Non-Destructive Clip Inspector Bar */}

@@ -28,6 +28,7 @@ FetchContent_MakeAvailable(nlohmann_json)
 
 add_executable(cadence-vst3-host
   src/main.cpp
+  "${vst3sdk_SOURCE_DIR}/public.sdk/source/common/memorystream.cpp"
   "${vst3sdk_SOURCE_DIR}/public.sdk/source/vst/hosting/plugprovider.cpp"
 )
 if(WIN32)

@@ -154,16 +154,67 @@ json cadenceOpenAudioUnit(const json& request) {
     });
   }
 
+  Float64 latencySeconds = 0.0, tailSeconds = 0.0;
+  UInt32 scalarSize = sizeof(Float64);
+  AudioUnitGetProperty(gUnit, kAudioUnitProperty_Latency, kAudioUnitScope_Global, 0, &latencySeconds, &scalarSize);
+  scalarSize = sizeof(Float64);
+  AudioUnitGetProperty(gUnit, kAudioUnitProperty_TailTime, kAudioUnitScope_Global, 0, &tailSeconds, &scalarSize);
   return {
     {"format", "AU"}, {"name", gUnitName},
     {"type", desc.componentType}, {"subtype", desc.componentSubType},
     {"manufacturer", desc.componentManufacturer}, {"parameters", params},
     {"sampleRate", 48000}, {"maxBlockSize", 512},
+    {"latencySamples", static_cast<uint32_t>(std::max<Float64>(0.0, latencySeconds * 48000.0))},
+    {"tailSamples", static_cast<uint32_t>(std::max<Float64>(0.0, tailSeconds * 48000.0))},
+    {"tailSeconds", std::max<Float64>(0.0, tailSeconds)},
     {"processingMode", "native-offline-block"}
   };
 }
 
 void cadenceCloseAudioUnit() { closeUnit(); }
+
+json cadenceGetAudioUnitState() {
+  if (!gUnit) throw std::runtime_error("No Audio Unit is open.");
+  CFPropertyListRef propertyList = nullptr;
+  UInt32 size = sizeof(propertyList);
+  const OSStatus status = AudioUnitGetProperty(gUnit, kAudioUnitProperty_ClassInfo,
+    kAudioUnitScope_Global, 0, &propertyList, &size);
+  if (status != noErr || !propertyList)
+    return {{"state", ""}, {"available", false}};
+  CFErrorRef error = nullptr;
+  CFDataRef data = CFPropertyListCreateData(kCFAllocatorDefault, propertyList,
+    kCFPropertyListBinaryFormat_v1_0, 0, &error);
+  CFRelease(propertyList);
+  if (!data) {
+    if (error) CFRelease(error);
+    return {{"state", ""}, {"available", false}};
+  }
+  NSData* nativeData = (__bridge_transfer NSData*)data;
+  NSString* encoded = [nativeData base64EncodedStringWithOptions:0];
+  return {{"state", encoded.UTF8String ? encoded.UTF8String : ""}, {"available", true}};
+}
+
+json cadenceSetAudioUnitState(const json& request) {
+  if (!gUnit) throw std::runtime_error("No Audio Unit is open.");
+  const std::string encoded = request.value("state", std::string{});
+  if (encoded.empty()) return {{"restored", false}, {"reason", "No Audio Unit state was saved."}};
+  NSString* base64 = [NSString stringWithUTF8String:encoded.c_str()];
+  NSData* data = [[NSData alloc] initWithBase64EncodedString:base64 options:0];
+  if (!data) throw std::runtime_error("Audio Unit state is not valid base64 data.");
+  CFErrorRef error = nullptr;
+  CFPropertyListRef propertyList = CFPropertyListCreateWithData(kCFAllocatorDefault,
+    (__bridge CFDataRef)data, kCFPropertyListImmutable, nullptr, &error);
+  if (!propertyList) {
+    if (error) CFRelease(error);
+    throw std::runtime_error("Audio Unit state property list could not be decoded.");
+  }
+  const OSStatus status = AudioUnitSetProperty(gUnit, kAudioUnitProperty_ClassInfo,
+    kAudioUnitScope_Global, 0, &propertyList, sizeof(propertyList));
+  CFRelease(propertyList);
+  if (status != noErr)
+    throw std::runtime_error("Audio Unit rejected its saved class-info state: " + std::to_string(status));
+  return {{"restored", true}};
+}
 
 json cadenceSetAudioUnitParameter(std::uint32_t id, float value) {
   if (!gUnit) throw std::runtime_error("No Audio Unit is open.");

@@ -14,6 +14,7 @@ interface VideoSyncLaneProps {
   onUpdateVideoTrack: (patch: Partial<VideoTrackState>) => void;
   onSeekPlayhead: (timeSec: number) => void;
   onPlaceFoleyAtHitpoint: (hitpoint: VideoHitpoint) => void;
+  onImportVideo: (file:File) => void;
 }
 
 const FPS_OPTIONS: SmpteFps[] = [23.976, 24, 25, 30, 60];
@@ -25,6 +26,7 @@ export function VideoSyncLane({
   onUpdateVideoTrack,
   onSeekPlayhead,
   onPlaceFoleyAtHitpoint,
+  onImportVideo,
 }: VideoSyncLaneProps) {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -116,12 +118,7 @@ export function VideoSyncLane({
   };
 
   const handleUploadVideo = (file: File) => {
-    const url = URL.createObjectURL(file);
-    onUpdateVideoTrack({
-      filename: file.name,
-      videoUrl: url,
-      visible: true,
-    });
+    onImportVideo(file);
   };
 
   return (
@@ -189,7 +186,7 @@ export function VideoSyncLane({
             <input
               ref={fileRef}
               type="file"
-              accept="video/mp4,video/webm,video/*"
+              accept="video/*,.mp4,.m4v,.mov,.webm,.mkv,.avi"
               className="hidden"
               onChange={(e) => {
                 const f = e.target.files?.[0];
@@ -211,6 +208,13 @@ export function VideoSyncLane({
                 src={videoTrack.videoUrl}
                 muted
                 playsInline
+                preload="metadata"
+                onLoadedMetadata={(event) => {
+                  const durationSec=event.currentTarget.duration;
+                  if(Number.isFinite(durationSec)&&durationSec>0&&Math.abs(durationSec-videoTrack.durationSec)>.05){
+                    onUpdateVideoTrack({durationSec});
+                  }
+                }}
                 className="w-full h-full object-cover"
               />
             ) : (

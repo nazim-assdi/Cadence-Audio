@@ -482,6 +482,25 @@ export interface AutomationKeyframe {
   value: number; // normalized 0..1
 }
 
+export interface NativePluginSlot {
+  id: string;
+  format: 'VST3' | 'AU';
+  role?: 'effect' | 'instrument';
+  name: string;
+  enabled: boolean;
+  path?: string;
+  classId?: string;
+  componentType?: number;
+  subtype?: number;
+  manufacturer?: number;
+  componentState?: string;
+  controllerState?: string;
+  parameters?: Record<string, number>;
+  latencySamples?: number;
+  tailSamples?: number;
+  automation?: Record<string, AutomationKeyframe[]>;
+}
+
 export interface VcaGroup {
   id: string;
   name: string;
@@ -491,7 +510,21 @@ export interface VcaGroup {
 
 export type MidiWaveform = 'sine' | 'triangle' | 'sawtooth' | 'square';
 export interface MidiNote { id:string; pitch:number; startBeat:number; durationBeats:number; velocity:number; }
-export interface MidiClip { id:string; name:string; startBeat:number; lengthBeats:number; notes:MidiNote[]; }
+export type MidiControllerEventType = 'controlChange' | 'pitchBend' | 'channelPressure' | 'polyPressure' | 'programChange';
+export interface MidiControllerEvent {
+  id:string;
+  type:MidiControllerEventType;
+  startBeat:number;
+  channel:number;
+  value:number;
+  controller?:number;
+  pitch?:number;
+}
+export interface MidiClip {
+  id:string; name:string; startBeat:number; lengthBeats:number; notes:MidiNote[];
+  /** Imported/exported MIDI CC, pitch-bend, pressure and program events. */
+  controllerEvents?:MidiControllerEvent[];
+}
 export interface MidiSampleZone { id:string; name:string; sourceId:string; rootNote:number; lowNote:number; highNote:number; /** 0..1 velocity range; omitted in legacy projects means full range. */ lowVelocity?:number; highVelocity?:number; roundRobinGroup?:string; roundRobinOrder?:number; loop:boolean; }
 export interface MidiInstrumentState {
   waveform:MidiWaveform; attackMs:number; decayMs:number; sustain:number; releaseMs:number;
@@ -525,6 +558,10 @@ export interface Track {
   /** Native project MIDI clips; preserved as editable note events. */
   midiClips?: MidiClip[];
   instrument?: MidiInstrumentState;
+  /** Native VST3/AU audio-effect insert chain, serialized with the project. */
+  nativePluginRack?: NativePluginSlot[];
+  /** Optional native VST3 instrument assigned to this MIDI track. */
+  nativeInstrument?: NativePluginSlot;
   fx: TrackFxState;
   /** Advanced FX parameter automation, stored as normalized 0..1 keyframes keyed by AdvancedFxState field. */
   fxAutomation?: Partial<Record<keyof AdvancedFxState, AutomationKeyframe[]>>;

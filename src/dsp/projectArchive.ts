@@ -34,14 +34,34 @@ export function isDawProject(value: unknown): value is DawProject {
     );
     const midiClipsValid=track.midiClips===undefined||(Array.isArray(track.midiClips)&&track.midiClips.every((clip)=>
       isRecord(clip)&&typeof clip.id==='string'&&typeof clip.startBeat==='number'&&Array.isArray(clip.notes)&&
-      clip.notes.every((note)=>isRecord(note)&&typeof note.pitch==='number'&&typeof note.startBeat==='number'&&typeof note.durationBeats==='number'&&typeof note.velocity==='number')
+      clip.notes.every((note)=>isRecord(note)&&typeof note.pitch==='number'&&typeof note.startBeat==='number'&&typeof note.durationBeats==='number'&&typeof note.velocity==='number')&&
+      (clip.controllerEvents===undefined||(Array.isArray(clip.controllerEvents)&&clip.controllerEvents.every((event)=>
+        isRecord(event)&&typeof event.id==='string'&&
+        ['controlChange','pitchBend','channelPressure','polyPressure','programChange'].includes(String(event.type))&&
+        typeof event.startBeat==='number'&&typeof event.channel==='number'&&typeof event.value==='number'&&
+        (event.controller===undefined||typeof event.controller==='number')&&
+        (event.pitch===undefined||typeof event.pitch==='number')
+      )))
     ));
     const instrument=isRecord(track.instrument)?track.instrument:null;
     const zones=instrument?.sampleZones;
     const zonesValid=zones===undefined||(Array.isArray(zones)&&zones.every((zone)=>
       isRecord(zone)&&typeof zone.sourceId==='string'&&typeof zone.rootNote==='number'&&typeof zone.lowNote==='number'&&typeof zone.highNote==='number'
     ));
-    return audioClipsValid&&midiClipsValid&&zonesValid;
+    const isNativePluginSlot=(slot:unknown):boolean=>
+      isRecord(slot)&&typeof slot.id==='string'&&(slot.format==='VST3'||slot.format==='AU')&&
+      typeof slot.name==='string'&&typeof slot.enabled==='boolean'&&
+      (slot.role===undefined||slot.role==='effect'||slot.role==='instrument')&&
+      (slot.path===undefined||typeof slot.path==='string')&&
+      (slot.classId===undefined||typeof slot.classId==='string')&&
+      (slot.componentState===undefined||typeof slot.componentState==='string')&&
+      (slot.controllerState===undefined||typeof slot.controllerState==='string')&&
+      (slot.parameters===undefined||isRecord(slot.parameters))&&
+      (slot.automation===undefined||isRecord(slot.automation));
+    const rack=track.nativePluginRack;
+    const nativeRackValid=rack===undefined||(Array.isArray(rack)&&rack.every(isNativePluginSlot));
+    const nativeInstrumentValid=track.nativeInstrument===undefined||isNativePluginSlot(track.nativeInstrument);
+    return audioClipsValid&&midiClipsValid&&zonesValid&&nativeRackValid&&nativeInstrumentValid;
   });
 }
 
