@@ -738,7 +738,7 @@ export function TimelineCanvas({
         )}
       </div>
 
-      {/* Non-Destructive Clip Inspector Bar */>
+      {/* Non-Destructive Clip Inspector Bar */}
       <div className="min-h-11 shrink-0 bg-[#13161D] border-t border-white/[0.08] px-3 py-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
         {selectedClipInfo ? (
           <>
