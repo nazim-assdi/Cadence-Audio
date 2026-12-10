@@ -76,12 +76,34 @@ function audioEntryPath(sourceId: string): string {
 export async function createProjectArchive(
   project: DawProject,
   sources: Record<string, AudioBuffer>,
-  recordedTakes: RecordedTake[] = []
+  recordedTakes: RecordedTake[] = [],
+  readStreamMedia?: (mediaUrl: string) => Promise<Uint8Array>
 ): Promise<Blob> {
   const zip = new JSZip();
+  const streamAssetEntries: Record<string, string> = {};
+  const streamEntryByUrl = new Map<string, string>();
+  for (const track of project.tracks) {
+    for (const clip of track.clips) {
+      if (!clip.streamUrl) continue;
+      let entryPath = streamEntryByUrl.get(clip.streamUrl);
+      if (!entryPath) {
+        if (!readStreamMedia) {
+          throw new Error('Cannot save file-backed audio: the media reader is unavailable.');
+        }
+        entryPath = 'media/audio/' + clip.id + '.flac';
+        const mediaBytes = await readStreamMedia(clip.streamUrl);
+        if (!(mediaBytes instanceof Uint8Array) || mediaBytes.byteLength <= 4) {
+          throw new Error('Cannot save project: streamed audio is missing for "' + clip.name + '".');
+        }
+        zip.file(entryPath, mediaBytes, { compression: 'STORE' });
+        streamEntryByUrl.set(clip.streamUrl, entryPath);
+      }
+      streamAssetEntries[clip.id] = entryPath;
+    }
+  }
   const sourceIds = [
     ...new Set(project.tracks.flatMap((track) => [
-      ...track.clips.map((clip) => clip.sourceId),
+      ...track.clips.filter((clip) => !clip.streamUrl).map((clip) => clip.sourceId),
       ...(track.instrument?.sampleSourceId ? [track.instrument.sampleSourceId] : []),
       ...(track.instrument?.sampleZones?.map((zone) => zone.sourceId) ?? []),
     ])),
@@ -95,7 +117,13 @@ export async function createProjectArchive(
   }
 
   let videoAssetEntry: string | null = null;
-  let archivedProject = project;
+  let archivedProject: DawProject = {
+    ...project,
+    tracks: project.tracks.map((track) => ({
+      ...track,
+      clips: track.clips.map((clip) => clip.streamUrl ? { ...clip, streamUrl: undefined } : clip),
+    })),
+  };
   if (project.videoTrack?.videoUrl?.startsWith('blob:')) {
     const response = await fetch(project.videoTrack.videoUrl);
     if (!response.ok) throw new Error('Could not read the imported video for project saving.');
@@ -103,7 +131,7 @@ export async function createProjectArchive(
     videoAssetEntry = 'video/source';
     zip.file(videoAssetEntry, videoBlob);
     archivedProject = {
-      ...project,
+      ...archivedProject,
       videoTrack: { ...project.videoTrack, videoUrl: null },
     };
   }
@@ -117,6 +145,7 @@ export async function createProjectArchive(
         project: archivedProject,
         recordedTakes,
         videoAssetEntry,
+        streamAssetEntries,
       },
       null,
       2
@@ -179,9 +208,36 @@ export async function loadProjectArchive(
       },
     };
   }
+  const streamAssetEntries = isRecord(document.streamAssetEntries)
+    ? document.streamAssetEntries
+    : {};
+  const streamUrlByClipId = new Map<string, string>();
+  for (const track of project.tracks) {
+    for (const clip of track.clips) {
+      const entryPath = streamAssetEntries[clip.id];
+      if (typeof entryPath !== 'string') continue;
+      const streamEntry = zip.file(entryPath);
+      if (!streamEntry) {
+        throw new Error('Project streamed audio is missing for "' + clip.name + '". The archive may be damaged.');
+      }
+      const streamBlob = await streamEntry.async('blob');
+      streamUrlByClipId.set(clip.id, URL.createObjectURL(streamBlob));
+    }
+  }
+  project = {
+    ...project,
+    tracks: project.tracks.map((track) => ({
+      ...track,
+      clips: track.clips.map((clip) => {
+        const streamUrl = streamUrlByClipId.get(clip.id);
+        return streamUrl ? { ...clip, streamUrl } : clip;
+      }),
+    })),
+  };
+
   const sourceIds = [
     ...new Set(project.tracks.flatMap((track) => [
-      ...track.clips.map((clip) => clip.sourceId),
+      ...track.clips.filter((clip) => !clip.streamUrl).map((clip) => clip.sourceId),
       ...(track.instrument?.sampleSourceId ? [track.instrument.sampleSourceId] : []),
       ...(track.instrument?.sampleZones?.map((zone) => zone.sourceId) ?? []),
     ])),

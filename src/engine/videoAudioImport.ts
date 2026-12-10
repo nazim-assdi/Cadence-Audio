@@ -1,137 +1,113 @@
-export interface VideoAudioCapture {
-  audioBlob: Blob;
+export interface VideoAudioStreamInfo {
+  index: number;
+  language: string;
+  codec: string;
+  channels: string;
+  sampleRate: number;
+  isDefault: boolean;
+  label: string;
+}
+
+export interface VideoAudioInspection {
+  streams: VideoAudioStreamInfo[];
   durationSec: number;
-  mimeType: string;
 }
 
-export function isVideoMediaFile(file: Pick<File,'name'|'type'>): boolean {
+export interface ExtractedVideoAudioStream extends VideoAudioStreamInfo {
+  mediaUrl: string;
+  durationSec: number;
+  waveformPeaks: number[];
+  waveformBinsPerSec: number;
+}
+
+export interface ExtractedVideoAudio {
+  streams: ExtractedVideoAudioStream[];
+  durationSec: number;
+}
+
+export interface VideoAudioImportBridge {
+  probeVideoAudio(file: File): Promise<VideoAudioInspection>;
+  extractVideoAudio(file: File, streamIndexes: number[]): Promise<ExtractedVideoAudio>;
+  readMediaAsset(mediaUrl: string): Promise<Uint8Array>;
+}
+
+const VIDEO_EXTENSIONS = [
+  '.mp4', '.m4v', '.mov', '.webm', '.mkv', '.avi', '.mpeg', '.mpg',
+  '.3gp', '.ogv', '.ts', '.mts', '.m2ts', '.wmv', '.flv',
+];
+
+export function isVideoMediaFile(file: Pick<File, 'name' | 'type'>): boolean {
   if (file.type.toLowerCase().startsWith('video/')) return true;
-  return /\.(mp4|m4v|mov|webm|mkv|avi|mpeg|mpg|3gp|ogv)$/i.test(file.name);
+  const lowerName = file.name.toLowerCase();
+  return VIDEO_EXTENSIONS.some((extension) => lowerName.endsWith(extension));
 }
 
-export function chooseAudioRecorderMimeType(supported: readonly string[]): string | undefined {
-  const preferred = [
-    'audio/webm;codecs=opus',
-    'audio/ogg;codecs=opus',
-    'audio/mp4',
-    'audio/webm',
-    'audio/ogg',
-  ];
-  return preferred.find((candidate) => supported.includes(candidate));
+export async function inspectVideoAudio(
+  file: File,
+  bridge: VideoAudioImportBridge | undefined,
+): Promise<VideoAudioInspection> {
+  if (!bridge || typeof bridge.probeVideoAudio !== 'function') {
+    throw new Error('Video stream inspection requires the packaged Cadence Audio desktop app.');
+  }
+  const result = await bridge.probeVideoAudio(file);
+  if (!result || !Array.isArray(result.streams)) {
+    throw new Error('The media probe returned an invalid audio stream list.');
+  }
+  return result;
 }
 
 /**
- * Capture only the decoded audio from a video through Web Audio.
- * The media element is routed to a MediaStreamDestination (not speakers),
- * then MediaRecorder encodes an audio-only stream which decodeAudioData can read.
+ * FFmpeg writes each selected audio stream to a persistent FLAC file. The
+ * renderer receives only metadata and a local file URL, never the full audio
+ * byte stream, keeping long imports out of JavaScript heap and AudioBuffer RAM.
  */
-export async function captureVideoAudio(
+export async function extractVideoAudio(
   file: File,
-  context: AudioContext,
-): Promise<VideoAudioCapture> {
-  if (typeof document === 'undefined' || typeof MediaRecorder === 'undefined') {
-    throw new Error('Video audio extraction requires the packaged Chromium desktop runtime.');
+  streamIndexes: number[],
+  bridge: VideoAudioImportBridge | undefined,
+): Promise<ExtractedVideoAudio> {
+  if (!bridge || typeof bridge.extractVideoAudio !== 'function') {
+    throw new Error('Fast video audio extraction requires the packaged Cadence Audio desktop app.');
+  }
+  const selected = [...new Set(streamIndexes)];
+  if (selected.length === 0 || selected.some((index) => !Number.isInteger(index) || index < 0)) {
+    throw new Error('Select at least one valid audio stream.');
   }
 
-  const mimeType = chooseAudioRecorderMimeType([
-    'audio/webm;codecs=opus',
-    'audio/ogg;codecs=opus',
-    'audio/mp4',
-    'audio/webm',
-    'audio/ogg',
-  ].filter((value) => MediaRecorder.isTypeSupported(value)));
-  if (!mimeType) {
-    throw new Error('This runtime has no supported audio recorder format for video extraction.');
+  const result = await bridge.extractVideoAudio(file, selected);
+  if (!result || !Array.isArray(result.streams) || result.streams.length !== selected.length) {
+    throw new Error('FFmpeg did not return every selected audio stream.');
   }
-
-  const objectUrl = URL.createObjectURL(file);
-  const media = document.createElement('video');
-  media.preload = 'auto';
-  media.playsInline = true;
-  media.controls = false;
-
-  let mediaSource: MediaElementAudioSourceNode | null = null;
-  let destination: MediaStreamAudioDestinationNode | null = null;
-  let recorder: MediaRecorder | null = null;
-  let recorderStopped: Promise<void> | null = null;
-  let durationSec = 0;
-
-  try {
-    mediaSource = context.createMediaElementSource(media);
-    destination = context.createMediaStreamDestination();
-    mediaSource.connect(destination);
-
-    if (destination.stream.getAudioTracks().length === 0) {
-      throw new Error('The browser could not create an audio capture track for this video.');
+  for (const stream of result.streams) {
+    if (
+      !selected.includes(stream.index) ||
+      typeof stream.mediaUrl !== 'string' ||
+      (!stream.mediaUrl.startsWith('file://') && !stream.mediaUrl.startsWith('blob:')) ||
+      !Number.isFinite(stream.durationSec) ||
+      stream.durationSec <= 0 ||
+      !Array.isArray(stream.waveformPeaks)
+    ) {
+      throw new Error('FFmpeg returned invalid streamed audio metadata.');
     }
-
-    recorder = new MediaRecorder(destination.stream, { mimeType });
-    const chunks: Blob[] = [];
-    recorderStopped = new Promise<void>((resolve, reject) => {
-      recorder!.addEventListener('dataavailable', (event: BlobEvent) => {
-        if (event.data.size > 0) chunks.push(event.data);
-      });
-      recorder!.addEventListener('error', (event: Event) => {
-        const mediaError = (event as Event & { error?: DOMException }).error;
-        reject(mediaError ?? new Error('The video audio recorder failed.'));
-      }, { once: true });
-      recorder!.addEventListener('stop', () => resolve(), { once: true });
-    });
-
-    const metadataReady = new Promise<void>((resolve, reject) => {
-      media.addEventListener('loadedmetadata', () => {
-        durationSec = media.duration;
-        resolve();
-      }, { once: true });
-      media.addEventListener('error', () => reject(
-        new Error('The video codec or container could not be decoded by this runtime.'),
-      ), { once: true });
-    });
-
-    const playbackEnded = new Promise<void>((resolve, reject) => {
-      media.addEventListener('ended', () => resolve(), { once: true });
-      media.addEventListener('error', () => reject(
-        new Error('Video playback stopped before audio extraction completed.'),
-      ), { once: true });
-    });
-
-    media.src = objectUrl;
-    media.load();
-
-    const resumePromise = context.state === 'suspended' ? context.resume() : Promise.resolve();
-    recorder.start(500);
-    // Start play in the same user gesture task; do not wait for metadata first.
-    const playPromise = media.play();
-    await Promise.all([metadataReady, resumePromise, playPromise]);
-
-    if (!Number.isFinite(durationSec) || durationSec <= 0) {
-      throw new Error('The video has no readable duration.');
-    }
-    await playbackEnded;
-
-    if (recorder.state !== 'inactive') recorder.stop();
-    await recorderStopped;
-
-    const outputType = recorder.mimeType || mimeType;
-    const audioBlob = new Blob(chunks, { type: outputType });
-    if (audioBlob.size === 0) {
-      throw new Error('No audio data was captured from this video.');
-    }
-    return { audioBlob, durationSec, mimeType: outputType };
-  } catch (error) {
-    if (recorder && recorder.state !== 'inactive') {
-      try { recorder.stop(); } catch { /* recorder may already be stopping */ }
-    }
-    if (recorderStopped) {
-      try { await recorderStopped; } catch { /* preserve the original failure */ }
-    }
-    throw error instanceof Error ? error : new Error('Could not extract audio from this video.');
-  } finally {
-    media.pause();
-    media.removeAttribute('src');
-    media.load();
-    try { mediaSource?.disconnect(); } catch { /* already disconnected */ }
-    try { destination?.stream.getTracks().forEach((track) => track.stop()); } catch { /* released */ }
-    URL.revokeObjectURL(objectUrl);
   }
+  return result;
+}
+
+export async function readStreamMediaBytes(
+  mediaUrl: string,
+  bridge: Pick<VideoAudioImportBridge, 'readMediaAsset'> | undefined,
+): Promise<Uint8Array> {
+  if (mediaUrl.startsWith('blob:')) {
+    const response = await fetch(mediaUrl);
+    if (!response.ok) throw new Error('Could not read the embedded project audio asset.');
+    return new Uint8Array(await response.arrayBuffer());
+  }
+  if (!bridge || typeof bridge.readMediaAsset !== 'function') {
+    throw new Error('The local imported audio file is unavailable outside the desktop app.');
+  }
+  const bytes = await bridge.readMediaAsset(mediaUrl);
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength <= 4) {
+    throw new Error('The local imported audio file is empty or missing.');
+  }
+  return bytes;
 }
