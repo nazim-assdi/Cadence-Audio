@@ -117,11 +117,20 @@ export function TimelineCanvas({
 
   const canvasWidth = Math.max(1000, Math.ceil(totalTimelineSec * zoomPxPerSec));
 
-  const getPeaksForSource = (sourceId: string): PeakCacheEntry | null => {
+  const getPeaksForSource = (
+    sourceId: string,
+    fallbackPeaks?: number[],
+    fallbackBinsPerSec = 120,
+  ): PeakCacheEntry | null => {
     const cached = peakCacheRef.current.get(sourceId);
     if (cached) return cached;
     const buf = sources[sourceId];
-    if (!buf) return null;
+    if (!buf) {
+      if (!fallbackPeaks || fallbackPeaks.length === 0) return null;
+      const entry = { binsPerSec: fallbackBinsPerSec, peaks: Float32Array.from(fallbackPeaks) };
+      peakCacheRef.current.set(sourceId, entry);
+      return entry;
+    }
 
     const binsPerSec = 120;
     const totalBins = Math.max(1, Math.ceil(buf.duration * binsPerSec));
@@ -258,7 +267,7 @@ export function TimelineCanvas({
         ctx.restore();
 
         // Waveform rendering
-        const peakEntry = getPeaksForSource(clip.sourceId);
+        const peakEntry = getPeaksForSource(clip.sourceId, clip.waveformPeaks, clip.waveformBinsPerSec ?? 120);
         const waveTop = cy + 20;
         const waveHeight = ch - 24;
         const midY = waveTop + waveHeight / 2;
@@ -616,7 +625,7 @@ export function TimelineCanvas({
 
     const clip = dragState.clip;
     if (!clip) return;
-    const maxSrcDur = sources[clip.sourceId]?.duration ?? 120;
+    const maxSrcDur = sources[clip.sourceId]?.duration ?? (clip.sourceOffsetSec + clip.durationSec);
     const baseClipSnapshot: AudioClip = {
       ...clip,
       startTimeSec: dragState.origStartSec,
