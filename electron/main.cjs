@@ -415,19 +415,24 @@ async function beginWavExport(win, options) {
   });
   if (chosen.canceled || !chosen.filePath) return { canceled: true };
 
-  const handle = await fs.promises.open(chosen.filePath, 'w');
+  const sessionId = randomUUID();
+  const tempPath = path.join(
+    path.dirname(chosen.filePath),
+    '.' + path.basename(chosen.filePath) + '.' + sessionId + '.tmp',
+  );
+  const handle = await fs.promises.open(tempPath, 'wx');
   try {
     await handle.write(Buffer.alloc(44), 0, 44, 0);
   } catch (error) {
     await handle.close().catch(() => {});
-    await fs.promises.unlink(chosen.filePath).catch(() => {});
+    await fs.promises.unlink(tempPath).catch(() => {});
     throw error;
   }
 
-  const sessionId = randomUUID();
   wavExportSessions.set(sessionId, {
     ownerWebContentsId: win.webContents.id,
     filePath: chosen.filePath,
+    tempPath,
     handle,
     sampleRate,
     bitDepth,
@@ -471,12 +476,13 @@ async function finishWavExport(win, sessionId) {
     await session.handle.write(createWavHeader(session.dataBytes, session.sampleRate, session.bitDepth), 0, 44, 0);
     await session.handle.sync();
     await session.handle.close();
+    await fs.promises.rename(session.tempPath, session.filePath);
     wavExportSessions.delete(sessionId);
     return { filePath: session.filePath, byteLength: session.dataBytes + 44 };
   } catch (error) {
     wavExportSessions.delete(sessionId);
     await session.handle.close().catch(() => {});
-    await fs.promises.unlink(session.filePath).catch(() => {});
+    await fs.promises.unlink(session.tempPath).catch(() => {});
     throw error;
   }
 }
@@ -486,7 +492,7 @@ async function cancelWavExport(win, sessionId) {
   if (!session || session.ownerWebContentsId !== win.webContents.id) return false;
   wavExportSessions.delete(sessionId);
   await session.handle.close().catch(() => {});
-  await fs.promises.unlink(session.filePath).catch(() => {});
+  await fs.promises.unlink(session.tempPath).catch(() => {});
   return true;
 }
 function getAppIconPath() {
