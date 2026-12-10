@@ -27,7 +27,7 @@ export function resolveAudioClipPlaybackRange(
   const sourceOffset = Math.max(0, clip.sourceOffsetSec + offsetIntoClip * rate);
   const availableSourceDuration = Math.max(0, bufferDurationSec - sourceOffset);
   const sourceDuration = Math.min(timelineDuration * rate, availableSourceDuration);
-  if (sourceDuration <= 0.0005) return null;
+  if (sourceDuration <= 0.005) return null;
 
   return {
     whenOffsetSec: Math.max(0, clip.startTimeSec - startTimeSec),
