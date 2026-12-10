@@ -2159,9 +2159,14 @@ export class StudioAudioEngine {
           }
         }
 
+        const requestedSourceDurationSec = clip.durationSec * clip.timeStretchRate;
+        const availableSourceDurationSec = Math.max(0, srcBuf.duration - sourceOffsetSec);
+        const sourceDurationSec = Math.min(requestedSourceDurationSec, availableSourceDurationSec);
+        if (!Number.isFinite(sourceDurationSec) || sourceDurationSec <= 0.005) continue;
+
         src.connect(cGain);
         cGain.connect(trkGain);
-        src.start(clip.startTimeSec, sourceOffsetSec, clip.durationSec * clip.timeStretchRate);
+        src.start(clip.startTimeSec, sourceOffsetSec, sourceDurationSec);
       }
       for(const midiClip of track.midiClips??[])for(const note of midiClip.notes){
         const start=((midiClip.startBeat+note.startBeat)*60)/project.bpm;
