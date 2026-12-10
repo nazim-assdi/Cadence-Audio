@@ -84,8 +84,8 @@ test('project range slicing excludes clips outside the chunk and trims MIDI note
   assert.equal(sliced.tracks[0].clips.length, 0);
   assert.equal(sliced.tracks[0].midiClips?.length, 1);
   const midi = sliced.tracks[0].midiClips![0];
-  assert.equal(midi.startBeat, 6);
-  assert.deepEqual(midi.notes.map((note) => note.id), ['before', 'inside']);
+  assert.equal(midi.startBeat, 0);
+  assert.deepEqual(midi.notes.map((note) => note.id), ['inside']);
   assert.equal(midi.notes[0].startBeat, 0);
-  assert.equal(midi.notes[0].durationBeats, 0);
+  assert.equal(midi.notes[0].durationBeats, 3);
 });
