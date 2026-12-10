@@ -92,70 +92,213 @@ function resolveFfmpegExecutable() {
   return executablePath;
 }
 
-async function extractVideoAudioToFlac(inputFilePath) {
+
+function validateVideoInputPath(inputFilePath) {
   if (typeof inputFilePath !== 'string' || inputFilePath.length === 0 || inputFilePath.length > 32768) {
     throw new Error('Choose a valid video file from your computer.');
   }
-
   const resolvedInputPath = path.resolve(inputFilePath);
-  const inputStats = await fs.promises.stat(resolvedInputPath).catch(() => null);
-  if (!inputStats || !inputStats.isFile()) {
+  if (!fs.existsSync(resolvedInputPath) || !fs.statSync(resolvedInputPath).isFile()) {
     throw new Error('The selected video file is no longer available.');
   }
+  return resolvedInputPath;
+}
 
-  const ffmpegExecutable = resolveFfmpegExecutable();
-  const tempDirectory = await fs.promises.mkdtemp(path.join(app.getPath('temp'), 'cadence-video-audio-'));
-  const flacOutputPath = path.join(tempDirectory, 'extracted-audio.flac');
+function runMediaProcess(executable, args, options = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(executable, args, {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const stdout = [];
+    let stdoutBytes = 0;
+    let stderr = '';
+    const maxStdoutBytes = options.maxStdoutBytes ?? 16 * 1024 * 1024;
+
+    child.stdout.on('data', (chunk) => {
+      stdoutBytes += chunk.length;
+      if (stdoutBytes <= maxStdoutBytes) stdout.push(chunk);
+      else {
+        child.kill();
+        reject(new Error('The media probe output was unexpectedly large.'));
+      }
+    });
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk) => {
+      stderr = (stderr + chunk).slice(-24000);
+    });
+    child.once('error', reject);
+    child.once('close', (code) => resolve({
+      code,
+      stdout: Buffer.concat(stdout),
+      stderr,
+    }));
+  });
+}
+
+function parseMediaDuration(stderr) {
+  const match = stderr.match(/Duration:\s*(\\d+):(\\d+):(\\d+(?:\\.\\d+)?)/i);
+  if (!match) return 0;
+  return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
+}
+
+function parseAudioStreams(stderr) {
+  const streams = [];
+  for (const line of stderr.split(/\\r?\\n/)) {
+    const streamMatch = line.match(/Stream #0:(\\d+).*?: Audio:\\s*([^,]+),\\s*(.*)$/i);
+    if (!streamMatch) continue;
+    const prefix = line.slice(0, line.indexOf(': Audio:'));
+    const language = prefix.match(/\\(([a-z]{2,3}(?:-[A-Za-z0-9]+)?)\\)/i)?.[1] ?? 'und';
+    const details = streamMatch[3] ?? '';
+    const channels = details.match(/(mono|stereo|[1-9](?:\\.[0-9]+)? channels|[1-9]\\.[01])/i)?.[1] ?? 'unknown channels';
+    const sampleRate = details.match(/(\\d{4,6}) Hz/i)?.[1] ?? '';
+    streams.push({
+      index: Number(streamMatch[1]),
+      language,
+      codec: streamMatch[2].trim(),
+      channels,
+      sampleRate: sampleRate ? Number(sampleRate) : 0,
+      isDefault: /\\(default\\)/i.test(line),
+      label: '',
+    });
+  }
+  return streams.map((stream, index) => ({
+    ...stream,
+    label: 'Audio ' + (index + 1) + ' · ' +
+      (stream.language === 'und' ? 'Unknown language' : stream.language.toUpperCase()) +
+      ' · ' + stream.codec + ' · ' + stream.channels,
+  }));
+}
+
+async function inspectVideoAudio(inputFilePath) {
+  const input = validateVideoInputPath(inputFilePath);
+  const ffmpeg = resolveFfmpegExecutable();
+  // FFmpeg prints container and stream metadata before reporting that no output was specified.
+  const result = await runMediaProcess(ffmpeg, ['-hide_banner', '-i', input], { maxStdoutBytes: 1024 });
+  const streams = parseAudioStreams(result.stderr);
+  if (streams.length === 0) {
+    if (/encrypted|decrypt|drm|widevine|playready|fairplay|sample-aes/i.test(result.stderr)) {
+      throw new Error('This file appears to be DRM/encryption protected. Cadence Audio cannot bypass media protection; use an authorized unprotected export.');
+    }
+    throw new Error('No readable audio stream was found in this video. It may contain no audio or use an unsupported/blocked format.');
+  }
+  return { streams, durationSec: parseMediaDuration(result.stderr) };
+}
+
+function classifyMediaDecodeError(stderr) {
+  if (/drm|encrypted|decryption|decrypt|widevine|playready|fairplay|sample-aes|encrypted.*sample/i.test(stderr)) {
+    return 'This audio stream appears to be DRM/encryption protected. Cadence Audio does not bypass media protection; use an authorized unprotected export.';
+  }
+  if (/decoder .* not found|unknown decoder|unsupported codec|codec .* not currently supported|failed to open codec/i.test(stderr)) {
+    return 'The bundled FFmpeg build cannot decode this audio codec. Convert this stream to WAV or FLAC in a licensed media application, then import that file.';
+  }
+  if (/matches no streams|does not contain any stream|no audio stream/i.test(stderr)) {
+    return 'The selected audio stream is no longer present in this file.';
+  }
+  const detail = stderr.trim().split(/\\r?\\n/).slice(-3).join(' ');
+  return 'FFmpeg could not decode this audio stream.' + (detail ? ' ' + detail : '');
+}
+
+async function extractVideoAudio(inputFilePath, requestedStreamIndexes) {
+  const input = validateVideoInputPath(inputFilePath);
+  if (!Array.isArray(requestedStreamIndexes) || requestedStreamIndexes.length < 1 || requestedStreamIndexes.length > 16) {
+    throw new Error('Select between 1 and 16 audio streams.');
+  }
+
+  const inspected = await inspectVideoAudio(input);
+  const streamMap = new Map(inspected.streams.map((stream) => [stream.index, stream]));
+  const indexes = [...new Set(requestedStreamIndexes.map(Number))];
+  for (const index of indexes) {
+    if (!Number.isInteger(index) || !streamMap.has(index)) {
+      throw new Error('One of the selected audio streams is not available in this video.');
+    }
+  }
+
+  const ffmpeg = resolveFfmpegExecutable();
+  const mediaRoot = path.join(app.getPath('userData'), 'media', 'video-audio');
+  await fs.promises.mkdir(mediaRoot, { recursive: true });
+  const importDirectory = path.join(mediaRoot, randomUUID());
+  await fs.promises.mkdir(importDirectory, { recursive: true });
 
   try {
-    await new Promise((resolve, reject) => {
-      const args = [
+    const extracted = [];
+    for (const index of indexes) {
+      const metadata = streamMap.get(index);
+      const outputPath = path.join(importDirectory, 'audio-stream-' + index + '.flac');
+      const baseArgs = [
         '-hide_banner', '-nostdin', '-loglevel', 'error', '-y',
-        '-i', resolvedInputPath,
-        '-map', '0:a:0',
+        '-i', input,
+        '-map', '0:' + index,
         '-vn', '-sn', '-dn',
-        '-ac', '2',
-        '-ar', '48000',
-        '-compression_level', '0',
-        '-c:a', 'flac',
-        '-f', 'flac',
-        flacOutputPath,
+        '-ac', '2', '-ar', '48000',
+        '-compression_level', '0', '-c:a', 'flac', '-f', 'flac', outputPath,
+        '-map', '0:' + index,
+        '-vn', '-sn', '-dn',
+        '-ac', '1', '-ar', '20',
+        '-f', 'f32le', 'pipe:1',
       ];
-      const child = spawn(ffmpegExecutable, args, {
-        windowsHide: true,
-        stdio: ['ignore', 'ignore', 'pipe'],
-      });
-      let stderr = '';
+      let result = await runMediaProcess(ffmpeg, baseArgs, { maxStdoutBytes: 16 * 1024 * 1024 });
+      if (result.code !== 0) {
+        await fs.promises.rm(outputPath, { force: true }).catch(() => {});
+        const recoveryArgs = [
+          '-hide_banner', '-nostdin', '-loglevel', 'error', '-y',
+          '-fflags', '+discardcorrupt', '-err_detect', 'ignore_err',
+          '-i', input,
+          '-map', '0:' + index,
+          '-vn', '-sn', '-dn',
+          '-ac', '2', '-ar', '48000',
+          '-compression_level', '0', '-c:a', 'flac', '-f', 'flac', outputPath,
+          '-map', '0:' + index,
+          '-vn', '-sn', '-dn',
+          '-ac', '1', '-ar', '20',
+          '-f', 'f32le', 'pipe:1',
+        ];
+        result = await runMediaProcess(ffmpeg, recoveryArgs, { maxStdoutBytes: 16 * 1024 * 1024 });
+      }
+      if (result.code !== 0) throw new Error(classifyMediaDecodeError(result.stderr));
 
-      child.stderr.setEncoding('utf8');
-      child.stderr.on('data', (chunk) => {
-        stderr = (stderr + chunk).slice(-12000);
-      });
-      child.once('error', (error) => reject(error));
-      child.once('close', (code) => {
-        if (code === 0) {
-          resolve();
-          return;
-        }
-        const noAudioStream = /matches no streams|does not contain any stream|no audio stream/i.test(stderr);
-        const detail = stderr.trim().split(String.fromCharCode(10)).slice(-3).join(' ');
-        reject(new Error(noAudioStream
-          ? 'No readable audio stream was found in this video.'
-          : 'FFmpeg could not extract audio from this video.' + (detail ? ' ' + detail : '')));
-      });
-    });
+      const outputStats = await fs.promises.stat(outputPath).catch(() => null);
+      if (!outputStats || outputStats.size <= 4) {
+        throw new Error('FFmpeg did not produce audio for stream ' + index + '.');
+      }
 
-    const outputStats = await fs.promises.stat(flacOutputPath).catch(() => null);
-    if (!outputStats || outputStats.size <= 4) {
-      throw new Error('FFmpeg did not produce a valid audio stream for this video.');
+      const waveBytes = result.stdout;
+      const waveSamples = Math.floor(waveBytes.byteLength / 4);
+      const waveformPeaks = new Array(waveSamples);
+      for (let sample = 0; sample < waveSamples; sample += 1) {
+        const value = waveBytes.readFloatLE(sample * 4);
+        waveformPeaks[sample] = Number.isFinite(value) ? Math.min(1, Math.abs(value)) : 0;
+      }
+
+      extracted.push({
+        ...metadata,
+        mediaUrl: pathToFileURL(outputPath).href,
+        durationSec: inspected.durationSec,
+        waveformPeaks,
+        waveformBinsPerSec: 20,
+      });
     }
-    const outputBytes = await fs.promises.readFile(flacOutputPath);
-    return { audioData: new Uint8Array(outputBytes), mimeType: 'audio/flac' };
-  } finally {
-    await fs.promises.rm(tempDirectory, { recursive: true, force: true }).catch(() => {});
+    return { streams: extracted, durationSec: inspected.durationSec };
+  } catch (error) {
+    await fs.promises.rm(importDirectory, { recursive: true, force: true }).catch(() => {});
+    throw error instanceof Error ? error : new Error('Could not extract the selected video audio streams.');
   }
 }
 
+async function readImportedMediaAsset(mediaUrl) {
+  if (typeof mediaUrl !== 'string' || !mediaUrl.startsWith('file://')) {
+    throw new Error('Only Cadence-managed local media files can be embedded in a project.');
+  }
+  const filePath = path.resolve(fileURLToPath(mediaUrl));
+  const mediaRoot = path.resolve(app.getPath('userData'), 'media');
+  const relative = path.relative(mediaRoot, filePath);
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new Error('The requested media file is outside Cadence Audio media storage.');
+  }
+  const stat = await fs.promises.stat(filePath).catch(() => null);
+  if (!stat || !stat.isFile()) throw new Error('The imported audio media file is missing.');
+  return new Uint8Array(await fs.promises.readFile(filePath));
+}
 function getAppIconPath() {
   return app.isPackaged
     ? path.join(process.resourcesPath, 'icon.png')
@@ -218,10 +361,22 @@ function getTrustedWindow(event) {
 }
 
 
-ipcMain.handle('cadence:media:extract-video-audio', async (event, inputFilePath) => {
+ipcMain.handle('cadence:media:probe-video-audio', async (event, inputFilePath) => {
+  const win = getTrustedWindow(event);
+  if (!win) throw new Error('Untrusted video audio probe request.');
+  return inspectVideoAudio(inputFilePath);
+});
+
+ipcMain.handle('cadence:media:extract-video-audio', async (event, inputFilePath, streamIndexes) => {
   const win = getTrustedWindow(event);
   if (!win) throw new Error('Untrusted video audio extraction request.');
-  return extractVideoAudioToFlac(inputFilePath);
+  return extractVideoAudio(inputFilePath, streamIndexes);
+});
+
+ipcMain.handle('cadence:media:read', async (event, mediaUrl) => {
+  const win = getTrustedWindow(event);
+  if (!win) throw new Error('Untrusted media read request.');
+  return readImportedMediaAsset(mediaUrl);
 });
 
 ipcMain.handle('cadence:window:minimize', (event) => {
