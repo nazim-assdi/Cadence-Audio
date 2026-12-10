@@ -995,7 +995,7 @@ export default function App() {
 
     try{
       const desktopBridge = (window as unknown as {
-        cadenceDesktop?: { extractVideoAudio?: (selectedFile: File) => Promise<{ wavData: Uint8Array }> };
+        cadenceDesktop?: { extractVideoAudio?: (selectedFile: File) => Promise<{ audioData: Uint8Array; mimeType: 'audio/flac' }> };
       }).cadenceDesktop;
       if (!desktopBridge?.extractVideoAudio) {
         throw new Error('Fast video audio extraction is available in the packaged desktop app.');
