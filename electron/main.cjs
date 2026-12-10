@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, ipcMain, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, session, shell, dialog } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');
@@ -6,6 +6,7 @@ const readline = require('node:readline');
 const { pathToFileURL, fileURLToPath } = require('node:url');
 const { randomUUID } = require('node:crypto');
 const ffmpegStaticPath = require('ffmpeg-static');
+const wavExportSessions = new Map();
 
 app.setName('Cadence Audio');
 // This is a desktop DAW; scheduled local-file media playback is allowed after transport awaits.
@@ -298,9 +299,9 @@ async function extractVideoAudio(inputFilePath, requestedStreamIndexes) {
   }
 }
 
-async function readImportedMediaAsset(mediaUrl) {
+function resolveManagedMediaPath(mediaUrl) {
   if (typeof mediaUrl !== 'string' || !mediaUrl.startsWith('file://')) {
-    throw new Error('Only Cadence-managed local media files can be embedded in a project.');
+    throw new Error('Only Cadence-managed local media files are accepted here.');
   }
   const filePath = path.resolve(fileURLToPath(mediaUrl));
   const mediaRoot = path.resolve(app.getPath('userData'), 'media');
@@ -308,9 +309,185 @@ async function readImportedMediaAsset(mediaUrl) {
   if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
     throw new Error('The requested media file is outside Cadence Audio media storage.');
   }
-  const stat = await fs.promises.stat(filePath).catch(() => null);
-  if (!stat || !stat.isFile()) throw new Error('The imported audio media file is missing.');
+  if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+    throw new Error('The imported audio media file is missing.');
+  }
+  return filePath;
+}
+
+async function readImportedMediaAsset(mediaUrl) {
+  const filePath = resolveManagedMediaPath(mediaUrl);
   return new Uint8Array(await fs.promises.readFile(filePath));
+}
+
+async function decodeImportedMediaRange(mediaRef, sourceOffsetSec, sourceDurationSec, sampleRate) {
+  if (
+    !Number.isFinite(sourceOffsetSec) || sourceOffsetSec < 0 ||
+    !Number.isFinite(sourceDurationSec) || sourceDurationSec <= 0 || sourceDurationSec > 180 ||
+    !Number.isInteger(sampleRate) || sampleRate < 8000 || sampleRate > 192000
+  ) {
+    throw new Error('The requested audio render range is invalid.');
+  }
+
+  let inputPath;
+  let tempDirectory = null;
+  if (typeof mediaRef === 'string' && mediaRef.startsWith('file://')) {
+    inputPath = resolveManagedMediaPath(mediaRef);
+  } else if (mediaRef instanceof Uint8Array || mediaRef instanceof ArrayBuffer) {
+    const data = mediaRef instanceof Uint8Array ? Buffer.from(mediaRef) : Buffer.from(mediaRef);
+    if (data.byteLength < 4 || data.byteLength > 1024 * 1024 * 1024) {
+      throw new Error('The embedded compressed audio asset is invalid or too large.');
+    }
+    tempDirectory = await fs.promises.mkdtemp(path.join(app.getPath('temp'), 'cadence-render-media-'));
+    inputPath = path.join(tempDirectory, 'streamed-media.flac');
+    await fs.promises.writeFile(inputPath, data);
+  } else {
+    throw new Error('The streamed audio reference is not a Cadence-managed media asset.');
+  }
+
+  try {
+    const ffmpeg = resolveFfmpegExecutable();
+    const maxBytes = Math.ceil(sourceDurationSec * sampleRate * 2 * 4) + sampleRate * 8 * 4;
+    const result = await runMediaProcess(ffmpeg, [
+      '-hide_banner', '-nostdin', '-loglevel', 'error',
+      '-ss', String(sourceOffsetSec),
+      '-i', inputPath,
+      '-t', String(sourceDurationSec),
+      '-map', '0:a:0',
+      '-vn', '-sn', '-dn',
+      '-ac', '2',
+      '-ar', String(sampleRate),
+      '-acodec', 'pcm_f32le',
+      '-f', 'f32le',
+      'pipe:1',
+    ], { maxStdoutBytes: maxBytes });
+    if (result.code !== 0 || result.stdout.byteLength < 8) {
+      throw new Error(classifyMediaDecodeError(result.stderr));
+    }
+    // A stereo float32 stream must contain a whole number of sample frames.
+    const validLength = result.stdout.byteLength - (result.stdout.byteLength % 8);
+    return new Uint8Array(result.stdout.subarray(0, validLength));
+  } finally {
+    if (tempDirectory) {
+      await fs.promises.rm(tempDirectory, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+}
+
+function createWavHeader(dataSize, sampleRate, bitDepth) {
+  const header = Buffer.alloc(44);
+  const bytesPerSample = bitDepth / 8;
+  const channels = 2;
+  const blockAlign = channels * bytesPerSample;
+  const byteRate = sampleRate * blockAlign;
+  const formatTag = bitDepth === 32 ? 3 : 1;
+  header.write('RIFF', 0, 'ascii');
+  header.writeUInt32LE(36 + dataSize, 4);
+  header.write('WAVE', 8, 'ascii');
+  header.write('fmt ', 12, 'ascii');
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(formatTag, 20);
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitDepth, 34);
+  header.write('data', 36, 'ascii');
+  header.writeUInt32LE(dataSize, 40);
+  return header;
+}
+
+async function beginWavExport(win, options) {
+  const sampleRate = Number(options?.sampleRate);
+  const bitDepth = Number(options?.bitDepth);
+  const defaultName = typeof options?.defaultName === 'string'
+    ? path.basename(options.defaultName).replace(/[\\/:*?"<>|]/g, '_')
+    : 'Cadence-Audio-Export.wav';
+  if (!Number.isInteger(sampleRate) || sampleRate < 8000 || sampleRate > 192000 ||
+      ![16, 24, 32].includes(bitDepth)) {
+    throw new Error('The WAV export format is invalid.');
+  }
+
+  const chosen = await dialog.showSaveDialog(win, {
+    title: 'Export Cadence Audio',
+    defaultPath: defaultName.toLowerCase().endsWith('.wav') ? defaultName : defaultName + '.wav',
+    filters: [{ name: 'WAV Audio', extensions: ['wav'] }],
+  });
+  if (chosen.canceled || !chosen.filePath) return { canceled: true };
+
+  const handle = await fs.promises.open(chosen.filePath, 'w');
+  try {
+    await handle.write(Buffer.alloc(44), 0, 44, 0);
+  } catch (error) {
+    await handle.close().catch(() => {});
+    await fs.promises.unlink(chosen.filePath).catch(() => {});
+    throw error;
+  }
+
+  const sessionId = randomUUID();
+  wavExportSessions.set(sessionId, {
+    ownerWebContentsId: win.webContents.id,
+    filePath: chosen.filePath,
+    handle,
+    sampleRate,
+    bitDepth,
+    dataBytes: 0,
+    position: 44,
+  });
+  return { canceled: false, sessionId, filePath: chosen.filePath };
+}
+
+async function writeWavExportChunk(win, sessionId, chunk) {
+  const session = wavExportSessions.get(sessionId);
+  if (!session || session.ownerWebContentsId !== win.webContents.id) {
+    throw new Error('The WAV export session is no longer available.');
+  }
+  if (!(chunk instanceof Uint8Array) || chunk.byteLength === 0 || chunk.byteLength > 32 * 1024 * 1024) {
+    throw new Error('The WAV render chunk has an invalid size.');
+  }
+  const nextBytes = session.dataBytes + chunk.byteLength;
+  if (nextBytes > 0xffffffff - 36) {
+    throw new Error('This export exceeds the 4 GB RIFF/WAV limit. Use shorter stems or a lower sample rate/bit depth.');
+  }
+
+  const buffer = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+  let offset = 0;
+  while (offset < buffer.length) {
+    const result = await session.handle.write(buffer, offset, buffer.length - offset, session.position + offset);
+    if (result.bytesWritten <= 0) throw new Error('Could not write the WAV render chunk to disk.');
+    offset += result.bytesWritten;
+  }
+  session.position += buffer.length;
+  session.dataBytes = nextBytes;
+  return { bytesWritten: buffer.length, totalBytes: session.dataBytes };
+}
+
+async function finishWavExport(win, sessionId) {
+  const session = wavExportSessions.get(sessionId);
+  if (!session || session.ownerWebContentsId !== win.webContents.id) {
+    throw new Error('The WAV export session is no longer available.');
+  }
+  try {
+    await session.handle.write(createWavHeader(session.dataBytes, session.sampleRate, session.bitDepth), 0, 44, 0);
+    await session.handle.sync();
+    await session.handle.close();
+    wavExportSessions.delete(sessionId);
+    return { filePath: session.filePath, byteLength: session.dataBytes + 44 };
+  } catch (error) {
+    wavExportSessions.delete(sessionId);
+    await session.handle.close().catch(() => {});
+    await fs.promises.unlink(session.filePath).catch(() => {});
+    throw error;
+  }
+}
+
+async function cancelWavExport(win, sessionId) {
+  const session = wavExportSessions.get(sessionId);
+  if (!session || session.ownerWebContentsId !== win.webContents.id) return false;
+  wavExportSessions.delete(sessionId);
+  await session.handle.close().catch(() => {});
+  await fs.promises.unlink(session.filePath).catch(() => {});
+  return true;
 }
 function getAppIconPath() {
   return app.isPackaged
@@ -390,6 +567,36 @@ ipcMain.handle('cadence:media:read', async (event, mediaUrl) => {
   const win = getTrustedWindow(event);
   if (!win) throw new Error('Untrusted media read request.');
   return readImportedMediaAsset(mediaUrl);
+});
+
+ipcMain.handle('cadence:media:decode-range', async (event, mediaRef, sourceOffsetSec, sourceDurationSec, sampleRate) => {
+  const win = getTrustedWindow(event);
+  if (!win) throw new Error('Untrusted media range decode request.');
+  return decodeImportedMediaRange(mediaRef, sourceOffsetSec, sourceDurationSec, sampleRate);
+});
+
+ipcMain.handle('cadence:export:wav:begin', async (event, options) => {
+  const win = getTrustedWindow(event);
+  if (!win) throw new Error('Untrusted WAV export request.');
+  return beginWavExport(win, options);
+});
+
+ipcMain.handle('cadence:export:wav:write', async (event, sessionId, chunk) => {
+  const win = getTrustedWindow(event);
+  if (!win) throw new Error('Untrusted WAV export write request.');
+  return writeWavExportChunk(win, sessionId, chunk);
+});
+
+ipcMain.handle('cadence:export:wav:finish', async (event, sessionId) => {
+  const win = getTrustedWindow(event);
+  if (!win) throw new Error('Untrusted WAV export finish request.');
+  return finishWavExport(win, sessionId);
+});
+
+ipcMain.handle('cadence:export:wav:cancel', async (event, sessionId) => {
+  const win = getTrustedWindow(event);
+  if (!win) return false;
+  return cancelWavExport(win, sessionId);
 });
 
 ipcMain.handle('cadence:window:minimize', (event) => {
