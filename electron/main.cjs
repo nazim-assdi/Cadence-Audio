@@ -3,9 +3,13 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');
 const readline = require('node:readline');
+const { pathToFileURL, fileURLToPath } = require('node:url');
+const { randomUUID } = require('node:crypto');
 const ffmpegStaticPath = require('ffmpeg-static');
 
 app.setName('Cadence Audio');
+// This is a desktop DAW; scheduled local-file media playback is allowed after transport awaits.
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 let mainWindow;
 
