@@ -26,4 +26,15 @@ contextBridge.exposeInMainWorld('cadenceDesktop', Object.freeze({
     streamIndexes,
   ),
   readMediaAsset: (mediaUrl) => ipcRenderer.invoke('cadence:media:read', mediaUrl),
+  decodeMediaRange: (mediaRef, sourceOffsetSec, sourceDurationSec, sampleRate) => ipcRenderer.invoke(
+    'cadence:media:decode-range',
+    mediaRef,
+    sourceOffsetSec,
+    sourceDurationSec,
+    sampleRate,
+  ),
+  beginWavExport: (options) => ipcRenderer.invoke('cadence:export:wav:begin', options),
+  writeWavExportChunk: (sessionId, chunk) => ipcRenderer.invoke('cadence:export:wav:write', sessionId, chunk),
+  finishWavExport: (sessionId) => ipcRenderer.invoke('cadence:export:wav:finish', sessionId),
+  cancelWavExport: (sessionId) => ipcRenderer.invoke('cadence:export:wav:cancel', sessionId),
 }));

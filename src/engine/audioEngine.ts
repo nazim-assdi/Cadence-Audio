@@ -1,4 +1,5 @@
 import { resolveAudioClipPlaybackRange } from './audioClipPlayback';
+import { buildRenderChunkRanges, estimateRenderPreRollSec, sliceProjectToRenderRange } from './chunkedOfflineRender';
 import type {DawProject,MeterSnapshot,RecordingConfig,Track,MidiInstrumentState} from '../types/daw';
 import {applyHighQualityMasterPass,encodeWavBuffer} from '../dsp/dynamicsAndMeters';
 import {BS1770LoudnessMeter,measureTruePeakDb} from '../dsp/bs1770';
@@ -173,15 +174,22 @@ function makeWdfSaturationCurve(
   return curve;
 }
 
-function createImpulseResponse(ctx: BaseAudioContext, decaySec: number): AudioBuffer {
+function createImpulseResponse(ctx: BaseAudioContext, decaySec: number, stableSeed?: number): AudioBuffer {
   const sr = ctx.sampleRate;
   const length = Math.max(sr * 0.4, Math.floor(sr * Math.min(4.5, decaySec)));
   const impulse = ctx.createBuffer(2, length, sr);
+  let seed = stableSeed === undefined ? 0 : (stableSeed >>> 0) || 1;
+  const random = stableSeed === undefined
+    ? Math.random
+    : () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 0x100000000;
+      };
   for (let ch = 0; ch < 2; ch++) {
     const data = impulse.getChannelData(ch);
     for (let i = 0; i < length; i++) {
       const env = Math.pow(1 - i / length, 2.4);
-      data[i] = (Math.random() * 2 - 1) * env * 0.45;
+      data[i] = (random() * 2 - 1) * env * 0.45;
     }
   }
   return impulse;
@@ -1776,9 +1784,21 @@ export class StudioAudioEngine {
 
   public async renderOfflineMasterAnalysis(
     project: DawProject,
-    trackIdsToRender?: string[]
+    trackIdsToRender?: string[],
+    renderOptions?: {
+      fixedDurationSec?: number;
+      streamAudioRange?: (
+        mediaUrl: string,
+        sourceOffsetSec: number,
+        sourceDurationSec: number,
+        sampleRate: number,
+        context: OfflineAudioContext,
+      ) => Promise<AudioBuffer>;
+    },
   ): Promise<{
     wavBuffer: ArrayBuffer;
+    pcmLeft: Float32Array;
+    pcmRight: Float32Array;
     integratedLufs: number;
     truePeakDb: number;
     durationSec: number;
@@ -1794,7 +1814,8 @@ export class StudioAudioEngine {
     }
     maxEndSec += tailSec;
 
-    const totalFrames = Math.ceil(maxEndSec * sampleRate);
+    const totalFrames = Math.ceil((renderOptions?.fixedDurationSec ?? maxEndSec) * sampleRate);
+    if (totalFrames < 1) throw new Error('Offline render range is empty.');
     const offline = new OfflineAudioContext(2, totalFrames, sampleRate);
     const masterGain = offline.createGain();
     masterGain.gain.value = dbToLinear(project.master.volumeDb);
@@ -2052,7 +2073,11 @@ export class StudioAudioEngine {
         const predelay = offline.createDelay(0.25);
         predelay.delayTime.value = Math.max(0, Math.min(0.24, spatial.reverbPreDelayMs / 1000));
         const convolver = offline.createConvolver();
-        convolver.buffer = createImpulseResponse(offline, spatial.reverbDecaySec);
+        let impulseSeed = 2166136261;
+        for (let charIndex = 0; charIndex < track.id.length; charIndex += 1) {
+          impulseSeed = Math.imul(impulseSeed ^ track.id.charCodeAt(charIndex), 16777619) >>> 0;
+        }
+        convolver.buffer = createImpulseResponse(offline, spatial.reverbDecaySec, impulseSeed);
         const ret = offline.createGain();
         ret.gain.value = 1;
         panner.connect(send);
@@ -2082,7 +2107,18 @@ export class StudioAudioEngine {
       }
 
       for (const clip of track.clips) {
-        const srcBuf = this.sources[clip.sourceId];
+        let srcBuf = this.sources[clip.sourceId];
+        let sourceOffsetSec = clip.sourceOffsetSec;
+        if (clip.streamUrl && renderOptions?.streamAudioRange) {
+          srcBuf = await renderOptions.streamAudioRange(
+            clip.streamUrl,
+            clip.sourceOffsetSec,
+            clip.durationSec * clip.timeStretchRate,
+            sampleRate,
+            offline,
+          );
+          sourceOffsetSec = 0;
+        }
         if (!srcBuf) continue;
         const src = offline.createBufferSource();
         src.buffer = srcBuf;
@@ -2091,9 +2127,21 @@ export class StudioAudioEngine {
 
         const cGain = offline.createGain();
         const baseClipGain = dbToLinear(clip.gainDb);
-        cGain.gain.setValueAtTime(baseClipGain, clip.startTimeSec);
+        if (clip.renderGainEnvelope?.length) {
+          const points = clip.renderGainEnvelope;
+          cGain.gain.setValueAtTime(baseClipGain * points[0].gain, clip.startTimeSec + points[0].timeSec);
+          for (let pointIndex = 1; pointIndex < points.length; pointIndex += 1) {
+            const point = points[pointIndex];
+            cGain.gain.linearRampToValueAtTime(
+              baseClipGain * point.gain,
+              clip.startTimeSec + point.timeSec,
+            );
+          }
+        } else {
+          cGain.gain.setValueAtTime(baseClipGain, clip.startTimeSec);
+        }
 
-        if (clip.fadeInSec > 0.005) {
+        if (!clip.renderGainEnvelope && clip.fadeInSec > 0.005) {
           const steps = 12;
           for (let s = 0; s <= steps; s++) {
             const p = s / steps;
@@ -2101,7 +2149,7 @@ export class StudioAudioEngine {
             cGain.gain.linearRampToValueAtTime(g, clip.startTimeSec + clip.fadeInSec * p);
           }
         }
-        if (clip.fadeOutSec > 0.005) {
+        if (!clip.renderGainEnvelope && clip.fadeOutSec > 0.005) {
           const fadeOutStart = clip.startTimeSec + Math.max(0, clip.durationSec - clip.fadeOutSec);
           const steps = 12;
           for (let s = 0; s <= steps; s++) {
@@ -2111,9 +2159,14 @@ export class StudioAudioEngine {
           }
         }
 
+        const requestedSourceDurationSec = clip.durationSec * clip.timeStretchRate;
+        const availableSourceDurationSec = Math.max(0, srcBuf.duration - sourceOffsetSec);
+        const sourceDurationSec = Math.min(requestedSourceDurationSec, availableSourceDurationSec);
+        if (!Number.isFinite(sourceDurationSec) || sourceDurationSec <= 0.005) continue;
+
         src.connect(cGain);
         cGain.connect(trkGain);
-        src.start(clip.startTimeSec, clip.sourceOffsetSec, clip.durationSec * clip.timeStretchRate);
+        src.start(clip.startTimeSec, sourceOffsetSec, sourceDurationSec);
       }
       for(const midiClip of track.midiClips??[])for(const note of midiClip.notes){
         const start=((midiClip.startBeat+note.startBeat)*60)/project.bpm;
@@ -2147,10 +2200,170 @@ export class StudioAudioEngine {
 
     return {
       wavBuffer,
+      pcmLeft: mastered.left,
+      pcmRight: mastered.right,
       integratedLufs: mastered.integratedLufs,
       truePeakDb: mastered.truePeakDb,
       durationSec: rendered.duration,
       gainAppliedDb: mastered.gainAppliedDb,
+    };
+  }
+
+  public async renderOfflineWavChunked(
+    project: DawProject,
+    trackIdsToRender: string[] | undefined,
+    writePcmChunk?: (chunk: Uint8Array) => Promise<void>,
+    streamAudioRange?: (
+      mediaUrl: string,
+      sourceOffsetSec: number,
+      sourceDurationSec: number,
+      sampleRate: number,
+      context: OfflineAudioContext,
+    ) => Promise<AudioBuffer>,
+    onProgress?: (progress: { phase: 'analyze' | 'write'; completedChunks: number; totalChunks: number }) => void,
+  ): Promise<{
+    integratedLufs: number;
+    truePeakDb: number;
+    durationSec: number;
+    gainAppliedDb: number;
+    byteLength: number;
+    chunkCount: number;
+    chunkDurationSec: number;
+  }> {
+    const sampleRate = project.master.sampleRate;
+    if (!Number.isFinite(sampleRate) || sampleRate < 8000) {
+      throw new Error('The project sample rate is invalid for offline rendering.');
+    }
+
+    const tailSec = Math.max(0, project.master.exportTailSec ?? 1);
+    let durationSec = 16;
+    for (const track of project.tracks) {
+      for (const clip of track.clips) {
+        durationSec = Math.max(durationSec, clip.startTimeSec + clip.durationSec);
+      }
+      for (const midiClip of track.midiClips ?? []) {
+        durationSec = Math.max(durationSec, ((midiClip.startBeat + midiClip.lengthBeats) * 60) / project.bpm);
+      }
+    }
+    durationSec += tailSec;
+
+    const chunkDurationSec = 10;
+    const chunkFrames = Math.max(1, Math.round(sampleRate * chunkDurationSec));
+    const totalFrames = Math.ceil(durationSec * sampleRate);
+    const ranges = buildRenderChunkRanges(totalFrames, chunkFrames);
+    const preRollSec = estimateRenderPreRollSec(project);
+    const meter = new BS1770LoudnessMeter(sampleRate);
+    let rawTruePeakDb = -100;
+    let previousTailL = new Float32Array(0);
+    let previousTailR = new Float32Array(0);
+
+    const renderCoreRange = async (range: { startFrame: number; endFrame: number }) => {
+      const coreStartSec = range.startFrame / sampleRate;
+      const coreEndSec = range.endFrame / sampleRate;
+      const renderStartSec = Math.max(0, coreStartSec - preRollSec);
+      const renderProject = sliceProjectToRenderRange(project, renderStartSec, coreEndSec);
+      renderProject.master = {
+        ...renderProject.master,
+        exportNormalizeToTarget: false,
+        // The final ceiling is calculated from the complete programme below,
+        // never independently per chunk.
+        exportTruePeakCeilingDb: 0,
+      };
+      const rendered = await this.renderOfflineMasterAnalysis(
+        renderProject,
+        trackIdsToRender,
+        {
+          fixedDurationSec: coreEndSec - renderStartSec,
+          streamAudioRange,
+        },
+      );
+      const trimFrames = Math.round((coreStartSec - renderStartSec) * sampleRate);
+      const frameCount = range.endFrame - range.startFrame;
+      if (trimFrames < 0 || trimFrames + frameCount > rendered.pcmLeft.length) {
+        throw new Error('An offline render chunk returned fewer samples than requested.');
+      }
+      return {
+        left: rendered.pcmLeft.subarray(trimFrames, trimFrames + frameCount),
+        right: rendered.pcmRight.subarray(trimFrames, trimFrames + frameCount),
+      };
+    };
+
+    // Pass 1: measure the entire programme while retaining only one rendered
+    // chunk plus the small edge overlap needed for true-peak measurement.
+    for (let chunkIndex = 0; chunkIndex < ranges.length; chunkIndex += 1) {
+      const chunk = await renderCoreRange(ranges[chunkIndex]);
+      meter.push(chunk.left, chunk.right);
+      rawTruePeakDb = Math.max(rawTruePeakDb, measureTruePeakDb(chunk.left, chunk.right));
+
+      const overlapFrames = Math.min(12, previousTailL.length, chunk.left.length);
+      if (overlapFrames > 0) {
+        const joinedL = new Float32Array(overlapFrames * 2);
+        const joinedR = new Float32Array(overlapFrames * 2);
+        joinedL.set(previousTailL.subarray(previousTailL.length - overlapFrames), 0);
+        joinedR.set(previousTailR.subarray(previousTailR.length - overlapFrames), 0);
+        joinedL.set(chunk.left.subarray(0, overlapFrames), overlapFrames);
+        joinedR.set(chunk.right.subarray(0, overlapFrames), overlapFrames);
+        rawTruePeakDb = Math.max(rawTruePeakDb, measureTruePeakDb(joinedL, joinedR));
+      }
+      const keepFrames = Math.min(12, chunk.left.length);
+      previousTailL = chunk.left.slice(chunk.left.length - keepFrames);
+      previousTailR = chunk.right.slice(chunk.right.length - keepFrames);
+      onProgress?.({ phase: 'analyze', completedChunks: chunkIndex + 1, totalChunks: ranges.length });
+    }
+
+    const loudness = meter.getMetrics().integrated;
+    let gainAppliedDb = 0;
+    if (!trackIdsToRender && project.master.exportNormalizeToTarget && loudness > -65) {
+      gainAppliedDb = Math.max(-18, Math.min(18, (project.master.loudnessTargetLufs ?? -14) - loudness));
+    }
+
+    // Apply one programme-wide safety gain. Unlike independent per-chunk
+    // limiters this cannot pump or change gain at chunk boundaries.
+    const ceilingDb = project.master.exportTruePeakCeilingDb ?? -1;
+    const peakAfterNormalizationDb = rawTruePeakDb + gainAppliedDb;
+    if (ceilingDb < 0 && peakAfterNormalizationDb > ceilingDb) {
+      gainAppliedDb += ceilingDb - 0.25 - peakAfterNormalizationDb;
+    }
+    const gainLinear = Math.pow(10, gainAppliedDb / 20);
+    const finalTruePeakDb = rawTruePeakDb + gainAppliedDb;
+    const integratedLufs = loudness <= -65
+      ? -70
+      : Number((loudness + gainAppliedDb).toFixed(1));
+
+    // Pass 2: re-render and immediately write each encoded PCM block. No full
+    // programme AudioBuffer or complete WAV ArrayBuffer is created.
+    let byteLength = 0;
+    if (writePcmChunk) {
+      for (let chunkIndex = 0; chunkIndex < ranges.length; chunkIndex += 1) {
+        const chunk = await renderCoreRange(ranges[chunkIndex]);
+        const outputL = new Float32Array(chunk.left.length);
+        const outputR = new Float32Array(chunk.right.length);
+        for (let frame = 0; frame < chunk.left.length; frame += 1) {
+          outputL[frame] = chunk.left[frame] * gainLinear;
+          outputR[frame] = chunk.right[frame] * gainLinear;
+        }
+        const wavBlock = encodeWavBuffer(
+          [outputL, outputR],
+          sampleRate,
+          project.master.bitDepth,
+          project.master.dither,
+          Boolean(project.master.ditherNoiseShaping),
+        );
+        const pcmBlock = new Uint8Array(wavBlock, 44);
+        await writePcmChunk(pcmBlock);
+        byteLength += pcmBlock.byteLength;
+        onProgress?.({ phase: 'write', completedChunks: chunkIndex + 1, totalChunks: ranges.length });
+      }
+    }
+
+    return {
+      integratedLufs,
+      truePeakDb: Number(finalTruePeakDb.toFixed(2)),
+      durationSec,
+      gainAppliedDb: Number(gainAppliedDb.toFixed(2)),
+      byteLength,
+      chunkCount: ranges.length,
+      chunkDurationSec,
     };
   }
 

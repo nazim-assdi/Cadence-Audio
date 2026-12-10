@@ -52,6 +52,23 @@ import { ExportModal } from './components/ExportModal';
 
 const TRACK_COLORS = ['#F59E0B', '#38BDF8', '#34D399', '#FB7185', '#A78BFA', '#2DD4BF'];
 
+interface ChunkedRenderDesktopBridge extends VideoAudioImportBridge {
+  decodeMediaRange(
+    mediaRef: string | Uint8Array,
+    sourceOffsetSec: number,
+    sourceDurationSec: number,
+    sampleRate: number,
+  ): Promise<Uint8Array>;
+  beginWavExport(options: { sampleRate: number; bitDepth: 16 | 24 | 32; defaultName: string }): Promise<{
+    canceled: boolean;
+    sessionId?: string;
+    filePath?: string;
+  }>;
+  writeWavExportChunk(sessionId: string, chunk: Uint8Array): Promise<{ bytesWritten: number; totalBytes: number }>;
+  finishWavExport(sessionId: string): Promise<{ filePath: string; byteLength: number }>;
+  cancelWavExport(sessionId: string): Promise<boolean>;
+}
+
 interface PendingVideoAudioSelection {
   file: File;
   startTimeSec: number;
@@ -1377,52 +1394,130 @@ export default function App() {
     sourceIds.forEach(sourceId=>audioEngine.removeSourceBuffer(sourceId));
   };
 
+  const getChunkedRenderBridge = ():ChunkedRenderDesktopBridge=>{
+    const bridge=(window as unknown as {cadenceDesktop?:ChunkedRenderDesktopBridge}).cadenceDesktop;
+    if(!bridge?.decodeMediaRange||!bridge.beginWavExport||!bridge.writeWavExportChunk||!bridge.finishWavExport||!bridge.cancelWavExport){
+      throw new Error('Chunk-based offline export requires the installed Cadence Audio desktop app.');
+    }
+    return bridge;
+  };
+
+  const createStreamRangeDecoder = (bridge:ChunkedRenderDesktopBridge)=>{
+    const embeddedMediaCache=new Map<string,Uint8Array>();
+    return async (
+      mediaUrl:string,
+      sourceOffsetSec:number,
+      sourceDurationSec:number,
+      sampleRate:number,
+      context:OfflineAudioContext,
+    ):Promise<AudioBuffer>=>{
+      let mediaRef:string|Uint8Array=mediaUrl;
+      if(mediaUrl.startsWith('blob:')){
+        let embedded=embeddedMediaCache.get(mediaUrl);
+        if(!embedded){
+          embedded=await readStreamMediaBytes(mediaUrl,bridge);
+          embeddedMediaCache.set(mediaUrl,embedded);
+        }
+        mediaRef=embedded;
+      }
+      const pcm=await bridge.decodeMediaRange(mediaRef,sourceOffsetSec,sourceDurationSec,sampleRate);
+      const frameCount=Math.floor(pcm.byteLength/8);
+      if(frameCount<1||pcm.byteLength%8!==0){
+        throw new Error('FFmpeg returned an incomplete stereo float audio block.');
+      }
+      const audioBuffer=context.createBuffer(2,frameCount,sampleRate);
+      const left=audioBuffer.getChannelData(0);
+      const right=audioBuffer.getChannelData(1);
+      const view=new DataView(pcm.buffer,pcm.byteOffset,pcm.byteLength);
+      for(let frame=0;frame<frameCount;frame+=1){
+        const offset=frame*8;
+        left[frame]=view.getFloat32(offset,true);
+        right[frame]=view.getFloat32(offset+4,true);
+      }
+      return audioBuffer;
+    };
+  };
+
   const handleAnalyzeMaster = async () => {
-    const prepared=await materializeStreamedProjectAudio(project);
-    try{
-      const res = await audioEngine.renderOfflineMasterAnalysis(project);
-      return {
-        integratedLufs: res.integratedLufs,
-        truePeakDb: res.truePeakDb,
-        durationSec: res.durationSec,
-        byteLength: res.wavBuffer.byteLength,
-        gainAppliedDb: res.gainAppliedDb,
-      };
-    }finally{releaseMaterializedStreamedAudio(prepared);}
+    const bridge=getChunkedRenderBridge();
+    const res=await audioEngine.renderOfflineWavChunked(
+      project,undefined,undefined,createStreamRangeDecoder(bridge),
+    );
+    return {
+      integratedLufs:res.integratedLufs,
+      truePeakDb:res.truePeakDb,
+      durationSec:res.durationSec,
+      byteLength:0,
+      gainAppliedDb:res.gainAppliedDb,
+    };
   };
 
   const handleExportMaster = async () => {
-    const prepared=await materializeStreamedProjectAudio(project);
+    const bridge=getChunkedRenderBridge();
+    const writer=await bridge.beginWavExport({
+      sampleRate:project.master.sampleRate,
+      bitDepth:project.master.bitDepth,
+      defaultName:`${project.name.replace(/[^a-z0-9_-]+/gi,'_')}_MASTER.wav`,
+    });
+    if(writer.canceled||!writer.sessionId)throw new Error('Master export was canceled.');
+    const sessionId=writer.sessionId;
     try{
-      const res = await audioEngine.renderOfflineMasterAnalysis(project);
-      triggerDownload(
-        new Blob([res.wavBuffer], { type: 'audio/wav' }),
-        `${project.name.replace(/[^a-z0-9_-]+/gi, '_')}_MASTER.wav`
+      const res=await audioEngine.renderOfflineWavChunked(
+        project,undefined,
+        async(chunk)=>{await bridge.writeWavExportChunk(sessionId,chunk);},
+        createStreamRangeDecoder(bridge),
+        progress=>showNotice(
+          (progress.phase==='analyze'?'Analyzing':'Writing')+
+          ' offline render chunk '+progress.completedChunks+'/'+progress.totalChunks+'…',
+        ),
       );
+      const saved=await bridge.finishWavExport(sessionId);
+      showNotice('Master WAV saved: '+saved.filePath);
       return {
-        integratedLufs: res.integratedLufs,
-        truePeakDb: res.truePeakDb,
-        durationSec: res.durationSec,
-        byteLength: res.wavBuffer.byteLength,
-        gainAppliedDb: res.gainAppliedDb,
+        integratedLufs:res.integratedLufs,
+        truePeakDb:res.truePeakDb,
+        durationSec:res.durationSec,
+        byteLength:saved.byteLength,
+        gainAppliedDb:res.gainAppliedDb,
       };
-    }finally{releaseMaterializedStreamedAudio(prepared);}
+    }catch(error){
+      await bridge.cancelWavExport(sessionId).catch(()=>false);
+      throw error;
+    }
   };
 
   const handleExportStems = async () => {
-    const prepared=await materializeStreamedProjectAudio(project);
-    try{
-      let totalBytes = 0;
-      for (const track of project.tracks) {
-        const wav = await audioEngine.renderOfflineWav(project, [track.id]);
-        totalBytes += wav.byteLength;
-        triggerDownload(
-          new Blob([wav], { type: 'audio/wav' }),
-          `${track.name.replace(/[^a-z0-9_-]+/gi, '_')}_STEM.wav`
+    const bridge=getChunkedRenderBridge();
+    const decodeRange=createStreamRangeDecoder(bridge);
+    let totalBytes=0;
+    let exportedTracks=0;
+    for(const track of project.tracks){
+      const writer=await bridge.beginWavExport({
+        sampleRate:project.master.sampleRate,
+        bitDepth:project.master.bitDepth,
+        defaultName:`${track.name.replace(/[^a-z0-9_-]+/gi,'_')}_STEM.wav`,
+      });
+      if(writer.canceled||!writer.sessionId)break;
+      const sessionId=writer.sessionId;
+      try{
+        const res=await audioEngine.renderOfflineWavChunked(
+          project,[track.id],
+          async(chunk)=>{await bridge.writeWavExportChunk(sessionId,chunk);},
+          decodeRange,
+          progress=>showNotice(
+            'Rendering '+track.name+': '+progress.phase+' chunk '+progress.completedChunks+'/'+progress.totalChunks+'…',
+          ),
         );
+        const saved=await bridge.finishWavExport(sessionId);
+        totalBytes+=saved.byteLength;
+        exportedTracks+=1;
+      }catch(error){
+        await bridge.cancelWavExport(sessionId).catch(()=>false);
+        throw error;
       }
-      return { totalBytes, trackCount: project.tracks.length };
-    }finally{releaseMaterializedStreamedAudio(prepared);}
+    }
+    showNotice('Exported '+exportedTracks+' audio stem(s).');
+    return {totalBytes,trackCount:exportedTracks};
   };
 
   const updateMaster = (patch: Partial<MasterBusState>) => {
