@@ -1,10 +1,34 @@
+export interface VideoAudioStreamInfo {
+  index: number;
+  language: string;
+  codec: string;
+  channels: string;
+  sampleRate: number;
+  isDefault: boolean;
+  label: string;
+}
+
+export interface VideoAudioInspection {
+  streams: VideoAudioStreamInfo[];
+  durationSec: number;
+}
+
+export interface ExtractedVideoAudioStream extends VideoAudioStreamInfo {
+  mediaUrl: string;
+  durationSec: number;
+  waveformPeaks: number[];
+  waveformBinsPerSec: number;
+}
+
 export interface ExtractedVideoAudio {
-  audioData: Uint8Array;
-  mimeType: 'audio/flac';
+  streams: ExtractedVideoAudioStream[];
+  durationSec: number;
 }
 
 export interface VideoAudioImportBridge {
-  extractVideoAudio(file: File): Promise<ExtractedVideoAudio>;
+  probeVideoAudio(file: File): Promise<VideoAudioInspection>;
+  extractVideoAudio(file: File, streamIndexes: number[]): Promise<ExtractedVideoAudio>;
+  readMediaAsset(mediaUrl: string): Promise<Uint8Array>;
 }
 
 const VIDEO_EXTENSIONS = [
@@ -18,32 +42,72 @@ export function isVideoMediaFile(file: Pick<File, 'name' | 'type'>): boolean {
   return VIDEO_EXTENSIONS.some((extension) => lowerName.endsWith(extension));
 }
 
+export async function inspectVideoAudio(
+  file: File,
+  bridge: VideoAudioImportBridge | undefined,
+): Promise<VideoAudioInspection> {
+  if (!bridge || typeof bridge.probeVideoAudio !== 'function') {
+    throw new Error('Video stream inspection requires the packaged Cadence Audio desktop app.');
+  }
+  const result = await bridge.probeVideoAudio(file);
+  if (!result || !Array.isArray(result.streams)) {
+    throw new Error('The media probe returned an invalid audio stream list.');
+  }
+  return result;
+}
+
 /**
- * Extract the first audio stream in Electron's main process using the bundled
- * FFmpeg executable. The intermediate is lossless FLAC, so extraction does not
- * wait for real-time playback or add another lossy audio encoding stage.
+ * FFmpeg writes each selected audio stream to a persistent FLAC file. The
+ * renderer receives only metadata and a local file URL, never the full audio
+ * byte stream, keeping long imports out of JavaScript heap and AudioBuffer RAM.
  */
 export async function extractVideoAudio(
   file: File,
+  streamIndexes: number[],
   bridge: VideoAudioImportBridge | undefined,
-): Promise<Blob> {
+): Promise<ExtractedVideoAudio> {
   if (!bridge || typeof bridge.extractVideoAudio !== 'function') {
     throw new Error('Fast video audio extraction requires the packaged Cadence Audio desktop app.');
   }
+  const selected = [...new Set(streamIndexes)];
+  if (selected.length === 0 || selected.some((index) => !Number.isInteger(index) || index < 0)) {
+    throw new Error('Select at least one valid audio stream.');
+  }
 
-  const result = await bridge.extractVideoAudio(file);
-  const bytes = result?.audioData;
+  const result = await bridge.extractVideoAudio(file, selected);
+  if (!result || !Array.isArray(result.streams) || result.streams.length !== selected.length) {
+    throw new Error('FFmpeg did not return every selected audio stream.');
+  }
+  for (const stream of result.streams) {
+    if (
+      !selected.includes(stream.index) ||
+      typeof stream.mediaUrl !== 'string' ||
+      (!stream.mediaUrl.startsWith('file://') && !stream.mediaUrl.startsWith('blob:')) ||
+      !Number.isFinite(stream.durationSec) ||
+      stream.durationSec <= 0 ||
+      !Array.isArray(stream.waveformPeaks)
+    ) {
+      throw new Error('FFmpeg returned invalid streamed audio metadata.');
+    }
+  }
+  return result;
+}
+
+export async function readStreamMediaBytes(
+  mediaUrl: string,
+  bridge: Pick<VideoAudioImportBridge, 'readMediaAsset'> | undefined,
+): Promise<Uint8Array> {
+  if (mediaUrl.startsWith('blob:')) {
+    const response = await fetch(mediaUrl);
+    if (!response.ok) throw new Error('Could not read the embedded project audio asset.');
+    return new Uint8Array(await response.arrayBuffer());
+  }
+  if (!bridge || typeof bridge.readMediaAsset !== 'function') {
+    throw new Error('The local imported audio file is unavailable outside the desktop app.');
+  }
+  const bytes = await bridge.readMediaAsset(mediaUrl);
   if (!(bytes instanceof Uint8Array) || bytes.byteLength <= 4) {
-    throw new Error('FFmpeg returned an empty or invalid audio file.');
+    throw new Error('The local imported audio file is empty or missing.');
   }
-  if (
-    bytes[0] !== 0x66 || bytes[1] !== 0x4c || bytes[2] !== 0x61 || bytes[3] !== 0x43 ||
-    result.mimeType !== 'audio/flac'
-  ) {
-    throw new Error('FFmpeg returned audio in an unexpected format. Expected a lossless FLAC stream.');
-  }
-
-  const ownedBytes = new Uint8Array(bytes.byteLength);
-  ownedBytes.set(bytes);
-  return new Blob([ownedBytes.buffer], { type: 'audio/flac' });
+  return bytes;
 }
