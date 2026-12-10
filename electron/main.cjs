@@ -92,7 +92,7 @@ function resolveFfmpegExecutable() {
   return executablePath;
 }
 
-async function extractVideoAudioToWav(inputFilePath) {
+async function extractVideoAudioToFlac(inputFilePath) {
   if (typeof inputFilePath !== 'string' || inputFilePath.length === 0 || inputFilePath.length > 32768) {
     throw new Error('Choose a valid video file from your computer.');
   }
@@ -221,7 +221,7 @@ function getTrustedWindow(event) {
 ipcMain.handle('cadence:media:extract-video-audio', async (event, inputFilePath) => {
   const win = getTrustedWindow(event);
   if (!win) throw new Error('Untrusted video audio extraction request.');
-  return extractVideoAudioToWav(inputFilePath);
+  return extractVideoAudioToFlac(inputFilePath);
 });
 
 ipcMain.handle('cadence:window:minimize', (event) => {
