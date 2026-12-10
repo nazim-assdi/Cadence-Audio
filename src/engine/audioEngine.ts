@@ -971,6 +971,7 @@ export class StudioAudioEngine {
 
         const playbackRange = resolveAudioClipPlaybackRange(clip, buffer.duration, startTimeSec);
         if (!playbackRange) continue;
+        const offsetIntoClip = Math.max(0, startTimeSec - clip.startTimeSec);
         const whenToStart = this.ctxStartSec + playbackRange.whenOffsetSec;
 
         const source = ctx.createBufferSource();
