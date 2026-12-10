@@ -17,29 +17,28 @@ test('video extraction reports when the desktop FFmpeg bridge is unavailable', a
 
 test('video extraction returns a WAV Blob from native FFmpeg bytes', async () => {
   const file = new File(['video'], 'clip.mp4', { type: 'video/mp4' });
-  const wavData = new Uint8Array(48);
-  wavData.set([0x52, 0x49, 0x46, 0x46], 0);
-  wavData.set([0x57, 0x41, 0x56, 0x45], 8);
+  const audioData = new Uint8Array(48);
+  audioData.set([0x66, 0x4c, 0x61, 0x43], 0);
   let receivedFile: File | undefined;
   const blob = await extractVideoAudio(file, {
     extractVideoAudio: async (selectedFile) => {
       receivedFile = selectedFile;
-      return { wavData };
+      return { audioData, mimeType: 'audio/flac' };
     },
   });
   assert.equal(receivedFile, file);
-  assert.equal(blob.type, 'audio/wav');
+  assert.equal(blob.type, 'audio/flac');
   assert.equal(blob.size, 48);
 });
 
 test('video extraction rejects empty and non-WAV native output', async () => {
   const file = new File(['video'], 'clip.mp4', { type: 'video/mp4' });
   await assert.rejects(
-    () => extractVideoAudio(file, { extractVideoAudio: async () => ({ wavData: new Uint8Array(0) }) }),
+    () => extractVideoAudio(file, { extractVideoAudio: async () => ({ audioData: new Uint8Array(0), mimeType: 'audio/flac' }) }),
     /empty or invalid audio file/,
   );
   await assert.rejects(
-    () => extractVideoAudio(file, { extractVideoAudio: async () => ({ wavData: new Uint8Array(64) }) }),
+    () => extractVideoAudio(file, { extractVideoAudio: async () => ({ audioData: new Uint8Array(64), mimeType: 'audio/flac' }) }),
     /unexpected format/,
   );
 });
