@@ -84,7 +84,7 @@ function resolveFfmpegExecutable() {
     throw new Error('The bundled FFmpeg executable is not installed for this platform.');
   }
   const executablePath = app.isPackaged
-    ? ffmpegStaticPath.replace(/app\\.asar([\\/])/, 'app.asar.unpacked$1')
+    ? ffmpegStaticPath.replace(path.join('app.asar', 'node_modules'), path.join('app.asar.unpacked', 'node_modules'))
     : ffmpegStaticPath;
   if (!fs.existsSync(executablePath)) {
     throw new Error('The bundled FFmpeg executable is missing. Reinstall Cadence Audio or rebuild the desktop package.');
@@ -105,7 +105,7 @@ async function extractVideoAudioToWav(inputFilePath) {
 
   const ffmpegExecutable = resolveFfmpegExecutable();
   const tempDirectory = await fs.promises.mkdtemp(path.join(app.getPath('temp'), 'cadence-video-audio-'));
-  const wavOutputPath = path.join(tempDirectory, 'extracted-audio.wav');
+  const flacOutputPath = path.join(tempDirectory, 'extracted-audio.flac');
 
   try {
     await new Promise((resolve, reject) => {
@@ -116,9 +116,10 @@ async function extractVideoAudioToWav(inputFilePath) {
         '-vn', '-sn', '-dn',
         '-ac', '2',
         '-ar', '48000',
-        '-c:a', 'pcm_s16le',
-        '-f', 'wav',
-        wavOutputPath,
+        '-compression_level', '0',
+        '-c:a', 'flac',
+        '-f', 'flac',
+        flacOutputPath,
       ];
       const child = spawn(ffmpegExecutable, args, {
         windowsHide: true,
@@ -137,19 +138,19 @@ async function extractVideoAudioToWav(inputFilePath) {
           return;
         }
         const noAudioStream = /matches no streams|does not contain any stream|no audio stream/i.test(stderr);
-        const detail = stderr.trim().split(/\\r?\\n/).slice(-3).join(' ');
+        const detail = stderr.trim().split(String.fromCharCode(10)).slice(-3).join(' ');
         reject(new Error(noAudioStream
           ? 'No readable audio stream was found in this video.'
           : 'FFmpeg could not extract audio from this video.' + (detail ? ' ' + detail : '')));
       });
     });
 
-    const outputStats = await fs.promises.stat(wavOutputPath).catch(() => null);
-    if (!outputStats || outputStats.size <= 44) {
+    const outputStats = await fs.promises.stat(flacOutputPath).catch(() => null);
+    if (!outputStats || outputStats.size <= 4) {
       throw new Error('FFmpeg did not produce a valid audio stream for this video.');
     }
-    const outputBytes = await fs.promises.readFile(wavOutputPath);
-    return { wavData: new Uint8Array(outputBytes) };
+    const outputBytes = await fs.promises.readFile(flacOutputPath);
+    return { audioData: new Uint8Array(outputBytes), mimeType: 'audio/flac' };
   } finally {
     await fs.promises.rm(tempDirectory, { recursive: true, force: true }).catch(() => {});
   }
