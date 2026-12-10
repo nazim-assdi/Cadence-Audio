@@ -44,13 +44,21 @@ import { MixerConsole } from './components/MixerConsole';
 import { GenerativeStudio } from './components/GenerativeStudio';
 import { PianoRollStudio } from './components/PianoRollStudio';
 import { NativePluginHostPanel } from './components/NativePluginHostPanel';
-import { extractVideoAudio, isVideoMediaFile } from './engine/videoAudioImport';
+import { extractVideoAudio, inspectVideoAudio, isVideoMediaFile, readStreamMediaBytes, type VideoAudioImportBridge, type VideoAudioStreamInfo } from './engine/videoAudioImport';
 import { createStarterMidiClip, DEFAULT_MIDI_INSTRUMENT } from './dsp/midiEngine';
 import { RecordStudioPanel } from './components/RecordStudioPanel';
 import { StoreAndBlueprintView } from './components/StoreAndBlueprintView';
 import { ExportModal } from './components/ExportModal';
 
 const TRACK_COLORS = ['#F59E0B', '#38BDF8', '#34D399', '#FB7185', '#A78BFA', '#2DD4BF'];
+
+interface PendingVideoAudioSelection {
+  file: File;
+  startTimeSec: number;
+  requestedTrackId: string;
+  streams: VideoAudioStreamInfo[];
+  selectedStreamIndexes: number[];
+}
 
 const EMPTY_METERS: MeterSnapshot = {
   masterPeakL: 0,
@@ -92,6 +100,8 @@ export default function App() {
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [meters, setMeters] = useState<MeterSnapshot>(EMPTY_METERS);
   const [noticeMessage, setNoticeMessage] = useState<string | null>(null);
+  const [videoAudioSelection, setVideoAudioSelection] = useState<PendingVideoAudioSelection | null>(null);
+  const [isVideoAudioImporting, setIsVideoAudioImporting] = useState(false);
   const [historyPast, setHistoryPast] = useState<DawProject[]>([]);
   const [historyFuture, setHistoryFuture] = useState<DawProject[]>([]);
   const [recordingConfig, setRecordingConfig] = useState<RecordingConfig>({
@@ -991,34 +1001,107 @@ export default function App() {
       offsetSec:Math.max(0,startTimeSec),
     }}));
     if(previousUrl?.startsWith('blob:'))window.setTimeout(()=>URL.revokeObjectURL(previousUrl),1500);
-    showNotice('Video imported. Extracting its audio track with FFmpeg…');
+    showNotice('Video imported. Scanning its audio streams…');
 
     try{
       const desktopBridge = (window as unknown as {
-        cadenceDesktop?: { extractVideoAudio: (selectedFile: File) => Promise<{ audioData: Uint8Array; mimeType: 'audio/flac' }> };
+        cadenceDesktop?: VideoAudioImportBridge;
       }).cadenceDesktop;
-      if (!desktopBridge?.extractVideoAudio) {
-        throw new Error('Fast video audio extraction is available in the packaged desktop app.');
-      }
-      const audioBlob=await extractVideoAudio(file,desktopBridge);
-      const audioBuffer=await audioEngine.decodeAudioData(await audioBlob.arrayBuffer(),currentProject);
-      commitProject(prev=>({...prev,videoTrack:{...prev.videoTrack,durationSec:audioBuffer.duration}}));
-      let peak=0;
-      for(let channel=0;channel<audioBuffer.numberOfChannels;channel++){
-        const samples=audioBuffer.getChannelData(channel);
-        for(let index=0;index<samples.length;index+=64)peak=Math.max(peak,Math.abs(samples[index]));
-      }
-      if(peak<1e-8){
-        showNotice('Video preview imported, but no audio signal was found in this file.');
+      const inspection = await inspectVideoAudio(file, desktopBridge);
+      if(inspection.streams.length===0){
+        showNotice('Video preview imported, but no audio streams were found.');
         return;
       }
-      const {targetTrack}=appendImportedAudioBuffer(
-        file,audioBuffer,startTimeSec,requestedTrackId,file.name.replace(/\.[^.]+$/,'')+' · Audio',
+      commitProject(prev=>({...prev,videoTrack:{
+        ...prev.videoTrack,durationSec:inspection.durationSec||prev.videoTrack.durationSec,
+      }}));
+      const defaults = inspection.streams.filter(stream=>stream.isDefault);
+      const selected = defaults.length>0?defaults:inspection.streams.slice(0,1);
+      setVideoAudioSelection({
+        file,startTimeSec,requestedTrackId,streams:inspection.streams,
+        selectedStreamIndexes:selected.map(stream=>stream.index),
+      });
+      showNotice('Found '+inspection.streams.length+' audio stream(s). Choose which ones to add to the timeline.');
+    }catch(error){
+      const message=error instanceof Error?error.message:'Unknown stream inspection error.';
+      showNotice('Video preview added, but its audio streams could not be read: '+message);
+    }
+  };
+
+  const handleConfirmVideoAudioImport = async ():Promise<void>=>{
+    const pending=videoAudioSelection;
+    if(!pending||pending.selectedStreamIndexes.length===0)return;
+    setIsVideoAudioImporting(true);
+    showNotice('Extracting '+pending.selectedStreamIndexes.length+' selected audio stream(s) with FFmpeg…');
+    try{
+      const desktopBridge=(window as unknown as {
+        cadenceDesktop?: VideoAudioImportBridge;
+      }).cadenceDesktop;
+      const extracted=await extractVideoAudio(
+        pending.file,pending.selectedStreamIndexes,desktopBridge,
       );
-      showNotice('Video and audio imported: '+audioBuffer.duration.toFixed(1)+'s of audio added to '+targetTrack.name+'.');
+      const current=projectRef.current;
+      const baseTrack=current.tracks.find(track=>track.id===pending.requestedTrackId)??current.tracks.find(track=>track.role==='audio')??current.tracks[0];
+      if(!baseTrack)throw new Error('Add an audio track before importing video audio.');
+      const stamp=Date.now();
+      const fileBase=pending.file.name.replace(/\.[^.]+$/,'');
+      const baseClips:AudioClip[]=[];
+      const extraTracks:Track[]=[];
+      let firstClipId:string|null=null;
+
+      extracted.streams.forEach((stream,index)=>{
+        const sourceId='src-video-stream-'+stamp+'-'+stream.index;
+        const clipId='clip-video-stream-'+stamp+'-'+stream.index;
+        const clip:AudioClip={
+          id:clipId,sourceId,
+          name:fileBase+' · '+(stream.language==='und'?'Audio '+(index+1):stream.language.toUpperCase())+' · '+stream.codec,
+          startTimeSec:Math.max(0,pending.startTimeSec),
+          durationSec:stream.durationSec||extracted.durationSec,
+          sourceOffsetSec:0,
+          fadeInSec:0.005,fadeOutSec:0.005,
+          fadeInCurve:'linear',fadeOutCurve:'linear',
+          gainDb:0,timeStretchRate:1,pitchShiftSemitones:0,
+          color:TRACK_COLORS[(current.tracks.length+index)%TRACK_COLORS.length],
+          origin:'import',
+          streamUrl:stream.mediaUrl,
+          waveformPeaks:stream.waveformPeaks,
+          waveformBinsPerSec:stream.waveformBinsPerSec,
+        };
+        if(index===0){
+          baseClips.push(clip);
+          firstClipId=clip.id;
+          return;
+        }
+        const extraTrack:Track={
+          ...baseTrack,
+          id:'trk-video-stream-'+stamp+'-'+stream.index,
+          name:fileBase+' · '+(stream.language==='und'?'Audio '+(index+1):stream.language.toUpperCase()),
+          role:'audio',
+          color:clip.color,
+          clips:[clip],
+          midiClips:undefined,
+          instrument:undefined,
+          nativePluginRack:undefined,
+          nativeInstrument:undefined,
+        };
+        extraTracks.push(extraTrack);
+      });
+
+      commitProject(prev=>({
+        ...prev,
+        tracks:prev.tracks.map(track=>track.id===baseTrack.id
+          ?{...track,clips:[...track.clips,...baseClips]}
+          :track).concat(extraTracks),
+      }));
+      setSelectedTrackId(baseTrack.id);
+      setSelectedClipId(firstClipId);
+      setVideoAudioSelection(null);
+      showNotice('Imported '+extracted.streams.length+' file-backed audio stream(s) as separate timeline track(s). Long playback stays compressed on disk.');
     }catch(error){
       const message=error instanceof Error?error.message:'Unknown extraction error.';
       showNotice('Video preview added, but audio extraction failed: '+message);
+    }finally{
+      setIsVideoAudioImporting(false);
     }
   };
 
@@ -1054,10 +1137,12 @@ export default function App() {
 
   const handleSaveProjectJson = async () => {
     try {
+      const mediaBridge = (window as unknown as { cadenceDesktop?: VideoAudioImportBridge }).cadenceDesktop;
       const archive = await createProjectArchive(
         project,
         audioEngine.getAllSources(),
-        recordedTakes
+        recordedTakes,
+        (mediaUrl) => readStreamMediaBytes(mediaUrl, mediaBridge)
       );
       const filename = `${project.name.replace(/[^a-z0-9_-]+/gi, '_') || 'Cadence_Project'}.cadence`;
       triggerDownload(archive, filename);
@@ -1258,43 +1343,78 @@ export default function App() {
     return newTracks.length;
   };
 
+  const materializeStreamedProjectAudio = async (targetProject:DawProject):Promise<string[]>=>{
+    const mediaBridge=(window as unknown as {cadenceDesktop?:VideoAudioImportBridge}).cadenceDesktop;
+    const streamed=targetProject.tracks.flatMap(track=>track.clips)
+      .filter(clip=>clip.streamUrl&&!audioEngine.getSourceBuffer(clip.sourceId));
+    const added:string[]=[];
+    try{
+      for(const clip of streamed){
+        if(!clip.streamUrl)continue;
+        const bytes=await readStreamMediaBytes(clip.streamUrl,mediaBridge);
+        const start=bytes.byteOffset;
+        const end=start+bytes.byteLength;
+        const audioBuffer=await audioEngine.decodeAudioData(bytes.buffer.slice(start,end) as ArrayBuffer,targetProject);
+        audioEngine.registerSourceBuffer(clip.sourceId,audioBuffer);
+        added.push(clip.sourceId);
+      }
+      return added;
+    }catch(error){
+      added.forEach(sourceId=>audioEngine.removeSourceBuffer(sourceId));
+      throw error;
+    }
+  };
+
+  const releaseMaterializedStreamedAudio=(sourceIds:string[])=>{
+    sourceIds.forEach(sourceId=>audioEngine.removeSourceBuffer(sourceId));
+  };
+
   const handleAnalyzeMaster = async () => {
-    const res = await audioEngine.renderOfflineMasterAnalysis(project);
-    return {
-      integratedLufs: res.integratedLufs,
-      truePeakDb: res.truePeakDb,
-      durationSec: res.durationSec,
-      byteLength: res.wavBuffer.byteLength,
-      gainAppliedDb: res.gainAppliedDb,
-    };
+    const prepared=await materializeStreamedProjectAudio(project);
+    try{
+      const res = await audioEngine.renderOfflineMasterAnalysis(project);
+      return {
+        integratedLufs: res.integratedLufs,
+        truePeakDb: res.truePeakDb,
+        durationSec: res.durationSec,
+        byteLength: res.wavBuffer.byteLength,
+        gainAppliedDb: res.gainAppliedDb,
+      };
+    }finally{releaseMaterializedStreamedAudio(prepared);}
   };
 
   const handleExportMaster = async () => {
-    const res = await audioEngine.renderOfflineMasterAnalysis(project);
-    triggerDownload(
-      new Blob([res.wavBuffer], { type: 'audio/wav' }),
-      `${project.name.replace(/[^a-z0-9_-]+/gi, '_')}_MASTER.wav`
-    );
-    return {
-      integratedLufs: res.integratedLufs,
-      truePeakDb: res.truePeakDb,
-      durationSec: res.durationSec,
-      byteLength: res.wavBuffer.byteLength,
-      gainAppliedDb: res.gainAppliedDb,
-    };
+    const prepared=await materializeStreamedProjectAudio(project);
+    try{
+      const res = await audioEngine.renderOfflineMasterAnalysis(project);
+      triggerDownload(
+        new Blob([res.wavBuffer], { type: 'audio/wav' }),
+        `${project.name.replace(/[^a-z0-9_-]+/gi, '_')}_MASTER.wav`
+      );
+      return {
+        integratedLufs: res.integratedLufs,
+        truePeakDb: res.truePeakDb,
+        durationSec: res.durationSec,
+        byteLength: res.wavBuffer.byteLength,
+        gainAppliedDb: res.gainAppliedDb,
+      };
+    }finally{releaseMaterializedStreamedAudio(prepared);}
   };
 
   const handleExportStems = async () => {
-    let totalBytes = 0;
-    for (const track of project.tracks) {
-      const wav = await audioEngine.renderOfflineWav(project, [track.id]);
-      totalBytes += wav.byteLength;
-      triggerDownload(
-        new Blob([wav], { type: 'audio/wav' }),
-        `${track.name.replace(/[^a-z0-9_-]+/gi, '_')}_STEM.wav`
-      );
-    }
-    return { totalBytes, trackCount: project.tracks.length };
+    const prepared=await materializeStreamedProjectAudio(project);
+    try{
+      let totalBytes = 0;
+      for (const track of project.tracks) {
+        const wav = await audioEngine.renderOfflineWav(project, [track.id]);
+        totalBytes += wav.byteLength;
+        triggerDownload(
+          new Blob([wav], { type: 'audio/wav' }),
+          `${track.name.replace(/[^a-z0-9_-]+/gi, '_')}_STEM.wav`
+        );
+      }
+      return { totalBytes, trackCount: project.tracks.length };
+    }finally{releaseMaterializedStreamedAudio(prepared);}
   };
 
   const updateMaster = (patch: Partial<MasterBusState>) => {
@@ -1827,6 +1947,55 @@ export default function App() {
           />
         )}
       </main>
+
+      {videoAudioSelection&&(
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+          <section className="w-full max-w-xl overflow-hidden rounded-2xl border border-white/10 bg-[#171B20] shadow-2xl">
+            <header className="flex items-center justify-between border-b border-white/10 px-5 py-4">
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#D4A174]">Video audio import</p>
+                <h2 className="mt-1 text-base font-semibold text-[#F1F3F5]">Choose audio streams</h2>
+                <p className="mt-1 text-xs text-[#9CA3AF]">{videoAudioSelection.file.name}</p>
+              </div>
+              <button type="button" onClick={()=>setVideoAudioSelection(null)} className="rounded-lg px-2 py-1 text-sm text-[#9CA3AF] hover:bg-white/5 hover:text-white" aria-label="Close">✕</button>
+            </header>
+            <div className="max-h-[55vh] space-y-2 overflow-y-auto p-4">
+              <p className="mb-3 text-xs text-[#A7ADB7]">Select one or more language/commentary tracks. Each selected stream is placed on its own timeline audio track.</p>
+              {videoAudioSelection.streams.map((stream,index)=>{
+                const checked=videoAudioSelection.selectedStreamIndexes.includes(stream.index);
+                return (
+                  <label key={stream.index} className={"flex cursor-pointer items-center gap-3 rounded-xl border p-3 transition "+(checked?"border-[#C99C70]/60 bg-[#C99C70]/10":"border-white/10 bg-white/[0.025] hover:bg-white/[0.05]")}>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={event=>setVideoAudioSelection(current=>{
+                        if(!current)return current;
+                        const selected=event.target.checked
+                          ?[...current.selectedStreamIndexes,stream.index]
+                          :current.selectedStreamIndexes.filter(item=>item!==stream.index);
+                        return {...current,selectedStreamIndexes:selected};
+                      })}
+                      className="h-4 w-4 accent-[#D4A174]"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-medium text-[#E9ECEF]">{stream.label}</span>
+                      <span className="mt-1 block text-[10px] text-[#9299A3]">Stream #{stream.index} · {stream.sampleRate?Math.round(stream.sampleRate/1000*10)/10+' kHz':'sample rate unknown'}{stream.isDefault?' · Default':''}</span>
+                    </span>
+                    <span className="text-[10px] text-[#9BA2AC]">Track {index+1}</span>
+                  </label>
+                );
+              })}
+            </div>
+            <footer className="flex items-center justify-between gap-3 border-t border-white/10 px-5 py-4">
+              <span className="text-xs text-[#A7ADB7]">{videoAudioSelection.selectedStreamIndexes.length} selected</span>
+              <div className="flex gap-2">
+                <button type="button" disabled={isVideoAudioImporting} onClick={()=>setVideoAudioSelection(null)} className="rounded-lg border border-white/10 px-4 py-2 text-xs text-[#B8BEC7] hover:bg-white/5 disabled:opacity-40">Cancel</button>
+                <button type="button" disabled={isVideoAudioImporting||videoAudioSelection.selectedStreamIndexes.length===0} onClick={()=>void handleConfirmVideoAudioImport()} className="rounded-lg bg-[#C99C70] px-4 py-2 text-xs font-semibold text-[#181A1D] hover:bg-[#D8AE84] disabled:cursor-not-allowed disabled:opacity-40">{isVideoAudioImporting?'Extracting…':'Import selected streams'}</button>
+              </div>
+            </footer>
+          </section>
+        </div>
+      )}
 
       <ExportModal
         isOpen={isExportOpen}
