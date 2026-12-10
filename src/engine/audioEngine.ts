@@ -20,9 +20,12 @@ import {
 } from '../dsp/analogWdfAndVocoder';
 
 interface ActivePlaybackNode {
-  source: AudioBufferSourceNode;
+  source: AudioBufferSourceNode | MediaElementAudioSourceNode;
   clipGain: GainNode;
   trackId: string;
+  mediaElement?: HTMLAudioElement;
+  startTimer?: number;
+  stopTimer?: number;
 }
 interface ActiveMidiVoice {sources:AudioScheduledSourceNode[];nodes:AudioNode[];}
 function clampSynthValue(value:number):number{return Math.max(0,Math.min(1,Number.isFinite(value)?value:0));}
@@ -276,6 +279,10 @@ export class StudioAudioEngine {
 
   public registerSourceBuffer(sourceId: string, buffer: AudioBuffer): void {
     this.sources[sourceId] = buffer;
+  }
+
+  public removeSourceBuffer(sourceId: string): void {
+    delete this.sources[sourceId];
   }
 
   public getAllSources(): Record<string, AudioBuffer> {
@@ -926,6 +933,127 @@ export class StudioAudioEngine {
     return true;
   }
 
+  private async scheduleStreamedClip(
+    ctx: AudioContext,
+    clip: import('../types/daw').AudioClip,
+    track: Track,
+    startTimeSec: number,
+    requestId: number,
+  ): Promise<void> {
+    if (!clip.streamUrl) return;
+    const offsetIntoClip = Math.max(0, startTimeSec - clip.startTimeSec);
+    const sourceOffsetSec = Math.max(0, clip.sourceOffsetSec + offsetIntoClip);
+    const whenToStart = this.ctxStartSec + Math.max(0, clip.startTimeSec - startTimeSec);
+    const nodes = this.getOrCreateTrackNodes(track);
+    const element = new Audio();
+    element.preload = 'auto';
+    element.src = clip.streamUrl;
+    element.playbackRate = Math.max(0.125, Math.min(8,
+      (Number.isFinite(clip.timeStretchRate) ? clip.timeStretchRate : 1) *
+      Math.pow(2, (Number.isFinite(clip.pitchShiftSemitones) ? clip.pitchShiftSemitones : 0) / 12)
+    ));
+    element.preservesPitch = false;
+
+    const source = ctx.createMediaElementSource(element);
+    const clipGain = ctx.createGain();
+    source.connect(clipGain);
+    clipGain.connect(nodes.inputGain);
+
+    const baseClipGain = dbToLinear(clip.gainDb);
+    clipGain.gain.setValueAtTime(0, ctx.currentTime);
+    clipGain.gain.setValueAtTime(baseClipGain, whenToStart);
+
+    if (clip.fadeInSec > 0.005 && offsetIntoClip < clip.fadeInSec) {
+      const steps = 12;
+      for (let step = 0; step <= steps; step += 1) {
+        const progress = step / steps;
+        const timeAtStep = clip.fadeInSec * progress;
+        if (timeAtStep >= offsetIntoClip) {
+          clipGain.gain.linearRampToValueAtTime(
+            computeFadeGain(progress, clip.fadeInCurve, false) * baseClipGain,
+            whenToStart + (timeAtStep - offsetIntoClip),
+          );
+        }
+      }
+    }
+
+    if (clip.fadeOutSec > 0.005) {
+      const fadeOutStart = clip.durationSec - clip.fadeOutSec;
+      const steps = 12;
+      for (let step = 0; step <= steps; step += 1) {
+        const progress = step / steps;
+        const timeAtStep = fadeOutStart + clip.fadeOutSec * progress;
+        if (timeAtStep >= offsetIntoClip) {
+          clipGain.gain.linearRampToValueAtTime(
+            computeFadeGain(progress, clip.fadeOutCurve, true) * baseClipGain,
+            whenToStart + (timeAtStep - offsetIntoClip),
+          );
+        }
+      }
+    }
+
+    const activeNode: ActivePlaybackNode = {
+      source, clipGain, trackId: track.id, mediaElement: element,
+    };
+    const cleanup = () => {
+      if (activeNode.startTimer !== undefined) window.clearTimeout(activeNode.startTimer);
+      if (activeNode.stopTimer !== undefined) window.clearTimeout(activeNode.stopTimer);
+      element.pause();
+      try { source.disconnect(); } catch { /* already disconnected */ }
+      try { clipGain.disconnect(); } catch { /* already disconnected */ }
+      const activeIndex = this.activeNodes.indexOf(activeNode);
+      if (activeIndex >= 0) this.activeNodes.splice(activeIndex, 1);
+    };
+
+    const mediaReady = new Promise<void>((resolve, reject) => {
+      if (element.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) {
+        resolve();
+        return;
+      }
+      element.addEventListener('canplay', () => resolve(), { once: true });
+      element.addEventListener('error', () => reject(
+        new Error('The streamed audio file could not be decoded by Chromium.'),
+      ), { once: true });
+    });
+    element.addEventListener('ended', cleanup, { once: true });
+    element.addEventListener('error', cleanup, { once: true });
+    element.load();
+    await mediaReady;
+
+    if (requestId !== this.playbackRequestId || !this.isPlaying) {
+      cleanup();
+      return;
+    }
+
+    try {
+      element.currentTime = sourceOffsetSec;
+    } catch {
+      cleanup();
+      throw new Error('Could not seek within the streamed audio file.');
+    }
+
+    const startPlayback = () => {
+      if (requestId !== this.playbackRequestId || !this.isPlaying) {
+        cleanup();
+        return;
+      }
+      void element.play().catch((error) => {
+        console.warn('Could not start streamed audio clip:', error);
+        cleanup();
+      });
+    };
+
+    const delayMs = Math.max(0, (whenToStart - ctx.currentTime) * 1000);
+    if (delayMs < 5) startPlayback();
+    else activeNode.startTimer = window.setTimeout(startPlayback, delayMs);
+
+    const remainingDuration = Math.max(0, clip.durationSec - offsetIntoClip);
+    const playbackRate = Math.max(0.125, element.playbackRate);
+    const stopDelayMs = Math.max(0, remainingDuration / playbackRate * 1000);
+    activeNode.stopTimer = window.setTimeout(cleanup, delayMs + stopDelayMs + 40);
+    this.activeNodes.push(activeNode);
+  }
+
   public async play(project: DawProject, startTimeSec: number): Promise<boolean> {
     const requestId=++this.playbackRequestId;
     const ctx = this.ensureInitialized(project);
@@ -963,10 +1091,21 @@ export class StudioAudioEngine {
     for (const track of project.tracks) {
       const nodes = this.getOrCreateTrackNodes(track);
       for (const clip of track.clips) {
+        const clipEnd = clip.startTimeSec + clip.durationSec;
+        if (clipEnd <= startTimeSec) continue;
+
+        if (clip.streamUrl) {
+          try {
+            await this.scheduleStreamedClip(ctx, clip, track, startTimeSec, requestId);
+          } catch (error) {
+            console.warn('Could not schedule file-backed audio clip:', clip.name, error);
+          }
+          continue;
+        }
+
         const buffer = this.sources[clip.sourceId];
         if (!buffer) continue;
 
-        const clipEnd = clip.startTimeSec + clip.durationSec;
         if (clipEnd <= startTimeSec) continue;
 
         const playbackRange = resolveAudioClipPlaybackRange(clip, buffer.duration, startTimeSec);
@@ -1044,7 +1183,15 @@ export class StudioAudioEngine {
   private stopSources(): void {
     for (const item of this.activeNodes) {
       try {
-        item.source.stop();
+        if (item.startTimer !== undefined) window.clearTimeout(item.startTimer);
+        if (item.stopTimer !== undefined) window.clearTimeout(item.stopTimer);
+        if (item.mediaElement) {
+          item.mediaElement.pause();
+          item.mediaElement.removeAttribute('src');
+          item.mediaElement.load();
+        } else if (item.source instanceof AudioBufferSourceNode) {
+          item.source.stop();
+        }
         item.source.disconnect();
         item.clipGain.disconnect();
       } catch {
