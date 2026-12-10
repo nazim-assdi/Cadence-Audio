@@ -926,16 +926,16 @@ export class StudioAudioEngine {
     return true;
   }
 
-  public async play(project: DawProject, startTimeSec: number): Promise<void> {
+  public async play(project: DawProject, startTimeSec: number): Promise<boolean> {
     const requestId=++this.playbackRequestId;
     const ctx = this.ensureInitialized(project);
     if (ctx.state === 'suspended') {
       await ctx.resume();
     }
-    if(requestId!==this.playbackRequestId)return;
+    if(requestId!==this.playbackRequestId)return false;
     await this.ensureAdvancedFxWorklets(project);
     // A newer seek/play request or Stop may have arrived while worklets initialized.
-    if(requestId!==this.playbackRequestId)return;
+    if(requestId!==this.playbackRequestId)return false;
     this.stopSources();
     this.syncParameters(project);
 
@@ -1038,6 +1038,7 @@ export class StudioAudioEngine {
           : scheduleMidiVoice(ctx,nodes.inputGain,note.pitch,when,noteDuration,note.velocity,instrument,elapsed));
       }
     }
+    return true;
   }
 
   private stopSources(): void {

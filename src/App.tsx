@@ -221,8 +221,9 @@ export default function App() {
       setIsPlaying(false);
       setPlayheadSec(pauseAt);
     } else {
-      await audioEngine.play(projectRef.current, playheadSec);
-      setSources({ ...audioEngine.getAllSources() });
+      const started=await audioEngine.play(projectRef.current,playheadSec);
+      if(!started)return;
+      setSources({...audioEngine.getAllSources()});
       setIsPlaying(true);
     }
   }, [isPlaying, playheadSec]);
@@ -260,7 +261,8 @@ export default function App() {
     punchStoppingRef.current = false;
     try {
       if (!isPlaying) {
-        await audioEngine.play(proj, startAtSec);
+        const started=await audioEngine.play(proj,startAtSec);
+        if(!started)return;
         setIsPlaying(true);
       }
       await audioEngine.startMicrophoneRecording(proj, startAtSec, cfg);
