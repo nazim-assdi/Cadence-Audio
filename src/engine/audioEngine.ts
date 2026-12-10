@@ -1,4 +1,5 @@
 import { resolveAudioClipPlaybackRange } from './audioClipPlayback';
+import { buildRenderChunkRanges, estimateRenderPreRollSec, sliceProjectToRenderRange } from './chunkedOfflineRender';
 import type {DawProject,MeterSnapshot,RecordingConfig,Track,MidiInstrumentState} from '../types/daw';
 import {applyHighQualityMasterPass,encodeWavBuffer} from '../dsp/dynamicsAndMeters';
 import {BS1770LoudnessMeter,measureTruePeakDb} from '../dsp/bs1770';
@@ -173,15 +174,22 @@ function makeWdfSaturationCurve(
   return curve;
 }
 
-function createImpulseResponse(ctx: BaseAudioContext, decaySec: number): AudioBuffer {
+function createImpulseResponse(ctx: BaseAudioContext, decaySec: number, stableSeed?: number): AudioBuffer {
   const sr = ctx.sampleRate;
   const length = Math.max(sr * 0.4, Math.floor(sr * Math.min(4.5, decaySec)));
   const impulse = ctx.createBuffer(2, length, sr);
+  let seed = stableSeed === undefined ? 0 : (stableSeed >>> 0) || 1;
+  const random = stableSeed === undefined
+    ? Math.random
+    : () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 0x100000000;
+      };
   for (let ch = 0; ch < 2; ch++) {
     const data = impulse.getChannelData(ch);
     for (let i = 0; i < length; i++) {
       const env = Math.pow(1 - i / length, 2.4);
-      data[i] = (Math.random() * 2 - 1) * env * 0.45;
+      data[i] = (random() * 2 - 1) * env * 0.45;
     }
   }
   return impulse;
@@ -1776,9 +1784,21 @@ export class StudioAudioEngine {
 
   public async renderOfflineMasterAnalysis(
     project: DawProject,
-    trackIdsToRender?: string[]
+    trackIdsToRender?: string[],
+    renderOptions?: {
+      fixedDurationSec?: number;
+      streamAudioRange?: (
+        mediaUrl: string,
+        sourceOffsetSec: number,
+        sourceDurationSec: number,
+        sampleRate: number,
+        context: OfflineAudioContext,
+      ) => Promise<AudioBuffer>;
+    },
   ): Promise<{
     wavBuffer: ArrayBuffer;
+    pcmLeft: Float32Array;
+    pcmRight: Float32Array;
     integratedLufs: number;
     truePeakDb: number;
     durationSec: number;
@@ -1794,7 +1814,8 @@ export class StudioAudioEngine {
     }
     maxEndSec += tailSec;
 
-    const totalFrames = Math.ceil(maxEndSec * sampleRate);
+    const totalFrames = Math.ceil((renderOptions?.fixedDurationSec ?? maxEndSec) * sampleRate);
+    if (totalFrames < 1) throw new Error('Offline render range is empty.');
     const offline = new OfflineAudioContext(2, totalFrames, sampleRate);
     const masterGain = offline.createGain();
     masterGain.gain.value = dbToLinear(project.master.volumeDb);
@@ -2052,7 +2073,11 @@ export class StudioAudioEngine {
         const predelay = offline.createDelay(0.25);
         predelay.delayTime.value = Math.max(0, Math.min(0.24, spatial.reverbPreDelayMs / 1000));
         const convolver = offline.createConvolver();
-        convolver.buffer = createImpulseResponse(offline, spatial.reverbDecaySec);
+        let impulseSeed = 2166136261;
+        for (let charIndex = 0; charIndex < track.id.length; charIndex += 1) {
+          impulseSeed = Math.imul(impulseSeed ^ track.id.charCodeAt(charIndex), 16777619) >>> 0;
+        }
+        convolver.buffer = createImpulseResponse(offline, spatial.reverbDecaySec, impulseSeed);
         const ret = offline.createGain();
         ret.gain.value = 1;
         panner.connect(send);
@@ -2082,7 +2107,18 @@ export class StudioAudioEngine {
       }
 
       for (const clip of track.clips) {
-        const srcBuf = this.sources[clip.sourceId];
+        let srcBuf = this.sources[clip.sourceId];
+        let sourceOffsetSec = clip.sourceOffsetSec;
+        if (clip.streamUrl && renderOptions?.streamAudioRange) {
+          srcBuf = await renderOptions.streamAudioRange(
+            clip.streamUrl,
+            clip.sourceOffsetSec,
+            clip.durationSec * clip.timeStretchRate,
+            sampleRate,
+            offline,
+          );
+          sourceOffsetSec = 0;
+        }
         if (!srcBuf) continue;
         const src = offline.createBufferSource();
         src.buffer = srcBuf;
@@ -2091,9 +2127,21 @@ export class StudioAudioEngine {
 
         const cGain = offline.createGain();
         const baseClipGain = dbToLinear(clip.gainDb);
-        cGain.gain.setValueAtTime(baseClipGain, clip.startTimeSec);
+        if (clip.renderGainEnvelope?.length) {
+          const points = clip.renderGainEnvelope;
+          cGain.gain.setValueAtTime(baseClipGain * points[0].gain, clip.startTimeSec + points[0].timeSec);
+          for (let pointIndex = 1; pointIndex < points.length; pointIndex += 1) {
+            const point = points[pointIndex];
+            cGain.gain.linearRampToValueAtTime(
+              baseClipGain * point.gain,
+              clip.startTimeSec + point.timeSec,
+            );
+          }
+        } else {
+          cGain.gain.setValueAtTime(baseClipGain, clip.startTimeSec);
+        }
 
-        if (clip.fadeInSec > 0.005) {
+        if (!clip.renderGainEnvelope && clip.fadeInSec > 0.005) {
           const steps = 12;
           for (let s = 0; s <= steps; s++) {
             const p = s / steps;
@@ -2101,7 +2149,7 @@ export class StudioAudioEngine {
             cGain.gain.linearRampToValueAtTime(g, clip.startTimeSec + clip.fadeInSec * p);
           }
         }
-        if (clip.fadeOutSec > 0.005) {
+        if (!clip.renderGainEnvelope && clip.fadeOutSec > 0.005) {
           const fadeOutStart = clip.startTimeSec + Math.max(0, clip.durationSec - clip.fadeOutSec);
           const steps = 12;
           for (let s = 0; s <= steps; s++) {
@@ -2113,7 +2161,7 @@ export class StudioAudioEngine {
 
         src.connect(cGain);
         cGain.connect(trkGain);
-        src.start(clip.startTimeSec, clip.sourceOffsetSec, clip.durationSec * clip.timeStretchRate);
+        src.start(clip.startTimeSec, sourceOffsetSec, clip.durationSec * clip.timeStretchRate);
       }
       for(const midiClip of track.midiClips??[])for(const note of midiClip.notes){
         const start=((midiClip.startBeat+note.startBeat)*60)/project.bpm;
@@ -2147,6 +2195,8 @@ export class StudioAudioEngine {
 
     return {
       wavBuffer,
+      pcmLeft: mastered.left,
+      pcmRight: mastered.right,
       integratedLufs: mastered.integratedLufs,
       truePeakDb: mastered.truePeakDb,
       durationSec: rendered.duration,
