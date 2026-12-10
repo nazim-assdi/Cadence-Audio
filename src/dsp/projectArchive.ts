@@ -81,18 +81,23 @@ export async function createProjectArchive(
 ): Promise<Blob> {
   const zip = new JSZip();
   const streamAssetEntries: Record<string, string> = {};
+  const streamEntryByUrl = new Map<string, string>();
   for (const track of project.tracks) {
     for (const clip of track.clips) {
       if (!clip.streamUrl) continue;
-      if (!readStreamMedia) {
-        throw new Error('Cannot save file-backed audio: the media reader is unavailable.');
+      let entryPath = streamEntryByUrl.get(clip.streamUrl);
+      if (!entryPath) {
+        if (!readStreamMedia) {
+          throw new Error('Cannot save file-backed audio: the media reader is unavailable.');
+        }
+        entryPath = 'media/audio/' + clip.id + '.flac';
+        const mediaBytes = await readStreamMedia(clip.streamUrl);
+        if (!(mediaBytes instanceof Uint8Array) || mediaBytes.byteLength <= 4) {
+          throw new Error('Cannot save project: streamed audio is missing for "' + clip.name + '".');
+        }
+        zip.file(entryPath, mediaBytes, { compression: 'STORE' });
+        streamEntryByUrl.set(clip.streamUrl, entryPath);
       }
-      const entryPath = 'media/audio/' + clip.id + '.flac';
-      const mediaBytes = await readStreamMedia(clip.streamUrl);
-      if (!(mediaBytes instanceof Uint8Array) || mediaBytes.byteLength <= 4) {
-        throw new Error('Cannot save project: streamed audio is missing for "' + clip.name + '".');
-      }
-      zip.file(entryPath, mediaBytes, { compression: 'STORE' });
       streamAssetEntries[clip.id] = entryPath;
     }
   }
