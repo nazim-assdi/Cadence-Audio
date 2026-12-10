@@ -1,3 +1,4 @@
+import { resolveAudioClipPlaybackRange } from './audioClipPlayback';
 import type {DawProject,MeterSnapshot,RecordingConfig,Track,MidiInstrumentState} from '../types/daw';
 import {applyHighQualityMasterPass,encodeWavBuffer} from '../dsp/dynamicsAndMeters';
 import {BS1770LoudnessMeter,measureTruePeakDb} from '../dsp/bs1770';
@@ -934,7 +935,16 @@ export class StudioAudioEngine {
     this.syncParameters(project);
 
     this.playheadBaseSec = Math.max(0, startTimeSec);
-    this.ctxStartSec = ctx.currentTime;
+    const scheduledItemCount = project.tracks.reduce((count, track) =>
+      count + track.clips.filter(clip => clip.startTimeSec + clip.durationSec > startTimeSec).length +
+      (track.midiClips ?? []).reduce((notes, clip) =>
+        notes + clip.notes.filter(note =>
+          ((clip.startBeat + note.startBeat + note.durationBeats) * 60) / project.bpm > startTimeSec
+        ).length, 0), 0);
+    // Reserve a shared scheduling window so large sessions do not start later clips
+    // immediately while earlier clips were already scheduled at currentTime.
+    const schedulingLeadSec = Math.min(0.75, 0.06 + scheduledItemCount * 0.00012);
+    this.ctxStartSec = ctx.currentTime + schedulingLeadSec;
     this.isPlaying = true;
     this.loudnessMeter = new BS1770LoudnessMeter(ctx.sampleRate);
     this.lastMeterCaptureSec = ctx.currentTime;
@@ -943,7 +953,7 @@ export class StudioAudioEngine {
       worklet?.port.postMessage({ type: 'transport', playing: true, startTimeSec: this.playheadBaseSec });
     }
 
-    this.startMetronomeLoop(project, startTimeSec);
+    this.startMetronomeLoop(project, startTimeSec, this.ctxStartSec);
 
     for (const track of project.tracks) {
       const nodes = this.getOrCreateTrackNodes(track);
@@ -954,16 +964,14 @@ export class StudioAudioEngine {
         const clipEnd = clip.startTimeSec + clip.durationSec;
         if (clipEnd <= startTimeSec) continue;
 
-        const offsetIntoClip = Math.max(0, startTimeSec - clip.startTimeSec);
-        const whenToStart = ctx.currentTime + Math.max(0, clip.startTimeSec - startTimeSec);
-        const sourceOffset = clip.sourceOffsetSec + offsetIntoClip * clip.timeStretchRate;
-        const playDuration = Math.max(0.01, clip.durationSec - offsetIntoClip);
-
-        if (sourceOffset >= buffer.duration) continue;
+        const playbackRange = resolveAudioClipPlaybackRange(clip, buffer.duration, startTimeSec);
+        if (!playbackRange) continue;
+        const whenToStart = this.ctxStartSec + playbackRange.whenOffsetSec;
 
         const source = ctx.createBufferSource();
         source.buffer = buffer;
-        source.playbackRate.value = clip.timeStretchRate;
+        source.playbackRate.value = Number.isFinite(clip.timeStretchRate)
+          ? Math.max(0.125, Math.min(8, clip.timeStretchRate)) : 1;
         source.detune.value = clip.pitchShiftSemitones * 100;
 
         const clipGain = ctx.createGain();
@@ -1005,7 +1013,9 @@ export class StudioAudioEngine {
 
         source.connect(clipGain);
         clipGain.connect(nodes.inputGain);
-        source.start(whenToStart, sourceOffset, playDuration * clip.timeStretchRate);
+        // AudioBufferSourceNode duration is measured in source-buffer seconds,
+        // not timeline seconds. Clamp it to the decoded buffer's actual end.
+        source.start(whenToStart, playbackRange.sourceOffsetSec, playbackRange.sourceDurationSec);
 
         this.activeNodes.push({ source, clipGain, trackId: track.id });
       }
@@ -1133,13 +1143,17 @@ export class StudioAudioEngine {
     this.refToneGain = gain;
   }
 
-  private startMetronomeLoop(project: DawProject, startTimeSec: number): void {
+  private startMetronomeLoop(
+    project: DawProject,
+    startTimeSec: number,
+    contextStartSec = this.ctx?.currentTime ?? 0,
+  ): void {
     this.stopMetronomeLoop();
     if (!this.ctx) return;
     const beatDur = 60 / Math.max(40, project.bpm);
     const firstBeatIdx = Math.ceil(startTimeSec / beatDur);
     this.beatCounter = firstBeatIdx;
-    this.nextBeatSec = this.ctx.currentTime + (firstBeatIdx * beatDur - startTimeSec);
+    this.nextBeatSec = contextStartSec + (firstBeatIdx * beatDur - startTimeSec);
 
     this.metronomeTimer = window.setInterval(() => {
       if (!this.ctx || !this.isPlaying) return;
@@ -1164,7 +1178,7 @@ export class StudioAudioEngine {
 
   public getCurrentTimeSec(): number {
     if (!this.isPlaying || !this.ctx) return this.playheadBaseSec;
-    return this.playheadBaseSec + (this.ctx.currentTime - this.ctxStartSec);
+    return this.playheadBaseSec + Math.max(0, this.ctx.currentTime - this.ctxStartSec);
   }
 
   public getFftData(target: Uint8Array<ArrayBuffer>): boolean {
