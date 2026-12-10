@@ -119,6 +119,7 @@ export default function App() {
   isInputMonitoringRef.current = isInputMonitoring;
   const countInTimerRef = useRef<number | null>(null);
   const punchStoppingRef = useRef(false);
+  const loopRestartingRef = useRef(false);
   const lastHistoryCommitRef = useRef<number>(0);
 
   const commitProject = useCallback(
@@ -160,8 +161,16 @@ export default function App() {
         punchStoppingRef.current = true;
         void handleToggleRecord();
       } else if (isPlaying && proj.loopEnabled && current >= proj.loopEndSec && !isRecording) {
-        setPlayheadSec(proj.loopStartSec);
-        void audioEngine.play(proj, proj.loopStartSec);
+        if(!loopRestartingRef.current){
+          loopRestartingRef.current=true;
+          setPlayheadSec(proj.loopStartSec);
+          void audioEngine.play(proj,proj.loopStartSec)
+            .catch(()=>{
+              audioEngine.stop();
+              setIsPlaying(false);
+            })
+            .finally(()=>{loopRestartingRef.current=false;});
+        }
       } else {
         setPlayheadSec(current);
       }
@@ -220,6 +229,7 @@ export default function App() {
 
   const handleStop = () => {
     audioEngine.stop();
+    loopRestartingRef.current=false;
     setIsPlaying(false);
     if (isRecording) {
       void handleToggleRecord();
@@ -230,6 +240,7 @@ export default function App() {
   const handleRewind = () => {
     const wasPlaying = isPlaying;
     audioEngine.stop();
+    loopRestartingRef.current=false;
     setPlayheadSec(0);
     if (wasPlaying) {
       void audioEngine.play(project, 0);

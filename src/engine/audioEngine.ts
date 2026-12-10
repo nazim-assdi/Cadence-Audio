@@ -248,6 +248,7 @@ export class StudioAudioEngine {
   private recordedChunksR: Float32Array[] = [];
   private recordingStartTimeSec = 0;
   private auditionSource: AudioBufferSourceNode | null = null;
+  private playbackRequestId = 0;
 
   public ensureInitialized(project: DawProject): AudioContext {
     if (!this.ctx) {
@@ -926,11 +927,15 @@ export class StudioAudioEngine {
   }
 
   public async play(project: DawProject, startTimeSec: number): Promise<void> {
+    const requestId=++this.playbackRequestId;
     const ctx = this.ensureInitialized(project);
     if (ctx.state === 'suspended') {
       await ctx.resume();
     }
+    if(requestId!==this.playbackRequestId)return;
     await this.ensureAdvancedFxWorklets(project);
+    // A newer seek/play request or Stop may have arrived while worklets initialized.
+    if(requestId!==this.playbackRequestId)return;
     this.stopSources();
     this.syncParameters(project);
 
@@ -1053,6 +1058,7 @@ export class StudioAudioEngine {
   }
 
   public stop(): void {
+    this.playbackRequestId+=1;
     this.isPlaying = false;
     for (const nodes of this.trackNodes.values()) {
       nodes.advancedFxNode?.port.postMessage({ type: 'transport', playing: false, startTimeSec: this.playheadBaseSec });
