@@ -1024,7 +1024,7 @@ export class StudioAudioEngine {
         const noteDuration=(note.durationBeats*60)/project.bpm;
         if(noteStart+noteDuration<=startTimeSec)continue;
         const elapsed=Math.max(0,startTimeSec-noteStart);
-        const when=ctx.currentTime+Math.max(0,noteStart-startTimeSec);
+        const when=this.ctxStartSec+Math.max(0,noteStart-startTimeSec);
         const instrument=track.instrument??DEFAULT_MIDI_INSTRUMENT;
         const resolved=resolveMidiSample(instrument,note.pitch,this.sources,note.velocity,this.midiSampleRoundRobin,track.id);
         this.activeMidiVoices.push(resolved.buffer
