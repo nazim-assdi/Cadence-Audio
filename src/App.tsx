@@ -1130,9 +1130,15 @@ export default function App() {
     targetTrackId:string,
   ):Promise<void>=>{
     const supported=files.filter(file=>isVideoMediaFile(file)||file.type.toLowerCase().startsWith('audio/')||
-      /\.(wav|mp3|flac|ogg|aac|m4a|aif|aiff)$/i.test(file.name));
+      /\\.(wav|mp3|flac|ogg|aac|m4a|aif|aiff)$/i.test(file.name));
     if(!supported.length){showNotice('Drop audio or video files onto an audio track to import them.');return;}
-    for(const file of supported)await handleImportAudioFile(file,startTimeSec,targetTrackId);
+    const audioFiles=supported.filter(file=>!isVideoMediaFile(file));
+    const videoFiles=supported.filter(file=>isVideoMediaFile(file));
+    for(const file of audioFiles)await handleImportAudioFile(file,startTimeSec,targetTrackId);
+    if(videoFiles.length>1){
+      showNotice('Import audio/video files in batches with one video at a time so each video can present its own stream-selection list.');
+    }
+    if(videoFiles.length>0)await handleImportVideoFile(videoFiles[0],startTimeSec,targetTrackId);
   };
 
   const handleSaveProjectJson = async () => {
@@ -1345,8 +1351,10 @@ export default function App() {
 
   const materializeStreamedProjectAudio = async (targetProject:DawProject):Promise<string[]>=>{
     const mediaBridge=(window as unknown as {cadenceDesktop?:VideoAudioImportBridge}).cadenceDesktop;
-    const streamed=targetProject.tracks.flatMap(track=>track.clips)
-      .filter(clip=>clip.streamUrl&&!audioEngine.getSourceBuffer(clip.sourceId));
+    const streamedBySource=new Map(targetProject.tracks.flatMap(track=>track.clips)
+      .filter(clip=>clip.streamUrl&&!audioEngine.getSourceBuffer(clip.sourceId))
+      .map(clip=>[clip.sourceId,clip] as const));
+    const streamed=[...streamedBySource.values()];
     const added:string[]=[];
     try{
       for(const clip of streamed){
