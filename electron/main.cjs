@@ -266,6 +266,12 @@ async function extractVideoAudio(inputFilePath, requestedStreamIndexes) {
         throw new Error('FFmpeg did not produce audio for stream ' + index + '.');
       }
 
+      const durationProbe = await runMediaProcess(ffmpeg, ['-hide_banner', '-i', outputPath], { maxStdoutBytes: 1024 });
+      const audioDurationSec = parseMediaDuration(durationProbe.stderr) || inspected.durationSec;
+      if (!Number.isFinite(audioDurationSec) || audioDurationSec <= 0) {
+        throw new Error('Could not determine the duration of the extracted audio stream.');
+      }
+
       const waveBytes = result.stdout;
       const waveSamples = Math.floor(waveBytes.byteLength / 4);
       const waveformPeaks = new Array(waveSamples);
@@ -277,12 +283,15 @@ async function extractVideoAudio(inputFilePath, requestedStreamIndexes) {
       extracted.push({
         ...metadata,
         mediaUrl: pathToFileURL(outputPath).href,
-        durationSec: inspected.durationSec,
+        durationSec: audioDurationSec,
         waveformPeaks,
         waveformBinsPerSec: 20,
       });
     }
-    return { streams: extracted, durationSec: inspected.durationSec };
+    return {
+      streams: extracted,
+      durationSec: extracted.reduce((max, stream) => Math.max(max, stream.durationSec), inspected.durationSec),
+    };
   } catch (error) {
     await fs.promises.rm(importDirectory, { recursive: true, force: true }).catch(() => {});
     throw error instanceof Error ? error : new Error('Could not extract the selected video audio streams.');
