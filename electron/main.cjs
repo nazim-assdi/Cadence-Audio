@@ -3,6 +3,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');
 const readline = require('node:readline');
+const ffmpegStaticPath = require('ffmpeg-static');
 
 app.setName('Cadence Audio');
 
@@ -77,6 +78,83 @@ async function stopNativeHost() {
 }
 
 
+
+function resolveFfmpegExecutable() {
+  if (typeof ffmpegStaticPath !== 'string' || !ffmpegStaticPath) {
+    throw new Error('The bundled FFmpeg executable is not installed for this platform.');
+  }
+  const executablePath = app.isPackaged
+    ? ffmpegStaticPath.replace(/app\\.asar([\\/])/, 'app.asar.unpacked$1')
+    : ffmpegStaticPath;
+  if (!fs.existsSync(executablePath)) {
+    throw new Error('The bundled FFmpeg executable is missing. Reinstall Cadence Audio or rebuild the desktop package.');
+  }
+  return executablePath;
+}
+
+async function extractVideoAudioToWav(inputFilePath) {
+  if (typeof inputFilePath !== 'string' || inputFilePath.length === 0 || inputFilePath.length > 32768) {
+    throw new Error('Choose a valid video file from your computer.');
+  }
+
+  const resolvedInputPath = path.resolve(inputFilePath);
+  const inputStats = await fs.promises.stat(resolvedInputPath).catch(() => null);
+  if (!inputStats || !inputStats.isFile()) {
+    throw new Error('The selected video file is no longer available.');
+  }
+
+  const ffmpegExecutable = resolveFfmpegExecutable();
+  const tempDirectory = await fs.promises.mkdtemp(path.join(app.getPath('temp'), 'cadence-video-audio-'));
+  const wavOutputPath = path.join(tempDirectory, 'extracted-audio.wav');
+
+  try {
+    await new Promise((resolve, reject) => {
+      const args = [
+        '-hide_banner', '-nostdin', '-loglevel', 'error', '-y',
+        '-i', resolvedInputPath,
+        '-map', '0:a:0',
+        '-vn', '-sn', '-dn',
+        '-ac', '2',
+        '-ar', '48000',
+        '-c:a', 'pcm_s16le',
+        '-f', 'wav',
+        wavOutputPath,
+      ];
+      const child = spawn(ffmpegExecutable, args, {
+        windowsHide: true,
+        stdio: ['ignore', 'ignore', 'pipe'],
+      });
+      let stderr = '';
+
+      child.stderr.setEncoding('utf8');
+      child.stderr.on('data', (chunk) => {
+        stderr = (stderr + chunk).slice(-12000);
+      });
+      child.once('error', (error) => reject(error));
+      child.once('close', (code) => {
+        if (code === 0) {
+          resolve();
+          return;
+        }
+        const noAudioStream = /matches no streams|does not contain any stream|no audio stream/i.test(stderr);
+        const detail = stderr.trim().split(/\\r?\\n/).slice(-3).join(' ');
+        reject(new Error(noAudioStream
+          ? 'No readable audio stream was found in this video.'
+          : 'FFmpeg could not extract audio from this video.' + (detail ? ' ' + detail : '')));
+      });
+    });
+
+    const outputStats = await fs.promises.stat(wavOutputPath).catch(() => null);
+    if (!outputStats || outputStats.size <= 44) {
+      throw new Error('FFmpeg did not produce a valid audio stream for this video.');
+    }
+    const outputBytes = await fs.promises.readFile(wavOutputPath);
+    return { wavData: new Uint8Array(outputBytes) };
+  } finally {
+    await fs.promises.rm(tempDirectory, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 function getAppIconPath() {
   return app.isPackaged
     ? path.join(process.resourcesPath, 'icon.png')
@@ -137,6 +215,13 @@ function getTrustedWindow(event) {
   const win = BrowserWindow.fromWebContents(event.sender);
   return win && !win.isDestroyed() ? win : null;
 }
+
+
+ipcMain.handle('cadence:media:extract-video-audio', async (event, inputFilePath) => {
+  const win = getTrustedWindow(event);
+  if (!win) throw new Error('Untrusted video audio extraction request.');
+  return extractVideoAudioToWav(inputFilePath);
+});
 
 ipcMain.handle('cadence:window:minimize', (event) => {
   const win = getTrustedWindow(event);
