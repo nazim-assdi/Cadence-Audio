@@ -15,7 +15,7 @@ test('video extraction reports when the desktop FFmpeg bridge is unavailable', a
   await assert.rejects(() => extractVideoAudio(file, undefined), /packaged Cadence Audio desktop app/);
 });
 
-test('video extraction returns a WAV Blob from native FFmpeg bytes', async () => {
+test('video extraction returns a lossless FLAC Blob from native FFmpeg bytes', async () => {
   const file = new File(['video'], 'clip.mp4', { type: 'video/mp4' });
   const audioData = new Uint8Array(48);
   audioData.set([0x66, 0x4c, 0x61, 0x43], 0);
@@ -31,7 +31,7 @@ test('video extraction returns a WAV Blob from native FFmpeg bytes', async () =>
   assert.equal(blob.size, 48);
 });
 
-test('video extraction rejects empty and non-WAV native output', async () => {
+test('video extraction rejects empty and non-FLAC native output', async () => {
   const file = new File(['video'], 'clip.mp4', { type: 'video/mp4' });
   await assert.rejects(
     () => extractVideoAudio(file, { extractVideoAudio: async () => ({ audioData: new Uint8Array(0), mimeType: 'audio/flac' }) }),
