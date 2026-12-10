@@ -942,8 +942,8 @@ export class StudioAudioEngine {
   ): Promise<void> {
     if (!clip.streamUrl) return;
     const offsetIntoClip = Math.max(0, startTimeSec - clip.startTimeSec);
-    const sourceOffsetSec = Math.max(0, clip.sourceOffsetSec + offsetIntoClip);
-    const whenToStart = this.ctxStartSec + Math.max(0, clip.startTimeSec - startTimeSec);
+    const nominalSourceOffsetSec = Math.max(0, clip.sourceOffsetSec + offsetIntoClip);
+    const nominalWhenToStart = this.ctxStartSec + Math.max(0, clip.startTimeSec - startTimeSec);
     const nodes = this.getOrCreateTrackNodes(track);
     const element = new Audio();
     element.preload = 'auto';
@@ -958,39 +958,6 @@ export class StudioAudioEngine {
     const clipGain = ctx.createGain();
     source.connect(clipGain);
     clipGain.connect(nodes.inputGain);
-
-    const baseClipGain = dbToLinear(clip.gainDb);
-    clipGain.gain.setValueAtTime(0, ctx.currentTime);
-    clipGain.gain.setValueAtTime(baseClipGain, whenToStart);
-
-    if (clip.fadeInSec > 0.005 && offsetIntoClip < clip.fadeInSec) {
-      const steps = 12;
-      for (let step = 0; step <= steps; step += 1) {
-        const progress = step / steps;
-        const timeAtStep = clip.fadeInSec * progress;
-        if (timeAtStep >= offsetIntoClip) {
-          clipGain.gain.linearRampToValueAtTime(
-            computeFadeGain(progress, clip.fadeInCurve, false) * baseClipGain,
-            whenToStart + (timeAtStep - offsetIntoClip),
-          );
-        }
-      }
-    }
-
-    if (clip.fadeOutSec > 0.005) {
-      const fadeOutStart = clip.durationSec - clip.fadeOutSec;
-      const steps = 12;
-      for (let step = 0; step <= steps; step += 1) {
-        const progress = step / steps;
-        const timeAtStep = fadeOutStart + clip.fadeOutSec * progress;
-        if (timeAtStep >= offsetIntoClip) {
-          clipGain.gain.linearRampToValueAtTime(
-            computeFadeGain(progress, clip.fadeOutCurve, true) * baseClipGain,
-            whenToStart + (timeAtStep - offsetIntoClip),
-          );
-        }
-      }
-    }
 
     const activeNode: ActivePlaybackNode = {
       source, clipGain, trackId: track.id, mediaElement: element,
@@ -1025,6 +992,15 @@ export class StudioAudioEngine {
       return;
     }
 
+    const playbackRate = Math.max(0.125, element.playbackRate);
+    const lateBySec = Math.max(0, ctx.currentTime - nominalWhenToStart);
+    const sourceOffsetSec = nominalSourceOffsetSec + lateBySec * playbackRate;
+    const remainingDuration = Math.max(0, clip.durationSec - offsetIntoClip - lateBySec);
+    if (remainingDuration <= 0.005) {
+      cleanup();
+      return;
+    }
+
     try {
       element.currentTime = sourceOffsetSec;
     } catch {
@@ -1032,6 +1008,42 @@ export class StudioAudioEngine {
       throw new Error('Could not seek within the streamed audio file.');
     }
 
+    const whenToStart = Math.max(nominalWhenToStart, ctx.currentTime + 0.01);
+    const baseClipGain = dbToLinear(clip.gainDb);
+    clipGain.gain.setValueAtTime(0, ctx.currentTime);
+    clipGain.gain.setValueAtTime(baseClipGain, whenToStart);
+    const elapsedAtStart = offsetIntoClip + lateBySec;
+
+    if (clip.fadeInSec > 0.005 && elapsedAtStart < clip.fadeInSec) {
+      const steps = 12;
+      for (let step = 0; step <= steps; step += 1) {
+        const progress = step / steps;
+        const timeAtStep = clip.fadeInSec * progress;
+        if (timeAtStep >= elapsedAtStart) {
+          clipGain.gain.linearRampToValueAtTime(
+            computeFadeGain(progress, clip.fadeInCurve, false) * baseClipGain,
+            whenToStart + (timeAtStep - elapsedAtStart),
+          );
+        }
+      }
+    }
+
+    if (clip.fadeOutSec > 0.005) {
+      const fadeOutStart = clip.durationSec - clip.fadeOutSec;
+      const steps = 12;
+      for (let step = 0; step <= steps; step += 1) {
+        const progress = step / steps;
+        const timeAtStep = fadeOutStart + clip.fadeOutSec * progress;
+        if (timeAtStep >= elapsedAtStart) {
+          clipGain.gain.linearRampToValueAtTime(
+            computeFadeGain(progress, clip.fadeOutCurve, true) * baseClipGain,
+            whenToStart + (timeAtStep - elapsedAtStart),
+          );
+        }
+      }
+    }
+
+    this.activeNodes.push(activeNode);
     const startPlayback = () => {
       if (requestId !== this.playbackRequestId || !this.isPlaying) {
         cleanup();
@@ -1047,11 +1059,8 @@ export class StudioAudioEngine {
     if (delayMs < 5) startPlayback();
     else activeNode.startTimer = window.setTimeout(startPlayback, delayMs);
 
-    const remainingDuration = Math.max(0, clip.durationSec - offsetIntoClip);
-    const playbackRate = Math.max(0.125, element.playbackRate);
     const stopDelayMs = Math.max(0, remainingDuration / playbackRate * 1000);
     activeNode.stopTimer = window.setTimeout(cleanup, delayMs + stopDelayMs + 40);
-    this.activeNodes.push(activeNode);
   }
 
   public async play(project: DawProject, startTimeSec: number): Promise<boolean> {
@@ -1087,6 +1096,7 @@ export class StudioAudioEngine {
     }
 
     this.startMetronomeLoop(project, startTimeSec, this.ctxStartSec);
+    const streamedClipJobs: Array<Promise<void>> = [];
 
     for (const track of project.tracks) {
       const nodes = this.getOrCreateTrackNodes(track);
@@ -1095,11 +1105,10 @@ export class StudioAudioEngine {
         if (clipEnd <= startTimeSec) continue;
 
         if (clip.streamUrl) {
-          try {
-            await this.scheduleStreamedClip(ctx, clip, track, startTimeSec, requestId);
-          } catch (error) {
-            console.warn('Could not schedule file-backed audio clip:', clip.name, error);
-          }
+          streamedClipJobs.push(this.scheduleStreamedClip(ctx, clip, track, startTimeSec, requestId)
+            .catch((error) => {
+              console.warn('Could not schedule file-backed audio clip:', clip.name, error);
+            }));
           continue;
         }
 
@@ -1177,6 +1186,7 @@ export class StudioAudioEngine {
           : scheduleMidiVoice(ctx,nodes.inputGain,note.pitch,when,noteDuration,note.velocity,instrument,elapsed));
       }
     }
+    await Promise.all(streamedClipJobs);
     return true;
   }
 
