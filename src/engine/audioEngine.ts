@@ -2204,6 +2204,164 @@ export class StudioAudioEngine {
     };
   }
 
+  public async renderOfflineWavChunked(
+    project: DawProject,
+    trackIdsToRender: string[] | undefined,
+    writePcmChunk?: (chunk: Uint8Array) => Promise<void>,
+    streamAudioRange?: (
+      mediaUrl: string,
+      sourceOffsetSec: number,
+      sourceDurationSec: number,
+      sampleRate: number,
+      context: OfflineAudioContext,
+    ) => Promise<AudioBuffer>,
+    onProgress?: (progress: { phase: 'analyze' | 'write'; completedChunks: number; totalChunks: number }) => void,
+  ): Promise<{
+    integratedLufs: number;
+    truePeakDb: number;
+    durationSec: number;
+    gainAppliedDb: number;
+    byteLength: number;
+    chunkCount: number;
+    chunkDurationSec: number;
+  }> {
+    const sampleRate = project.master.sampleRate;
+    if (!Number.isFinite(sampleRate) || sampleRate < 8000) {
+      throw new Error('The project sample rate is invalid for offline rendering.');
+    }
+
+    const tailSec = Math.max(0, project.master.exportTailSec ?? 1);
+    let durationSec = 16;
+    for (const track of project.tracks) {
+      for (const clip of track.clips) {
+        durationSec = Math.max(durationSec, clip.startTimeSec + clip.durationSec);
+      }
+      for (const midiClip of track.midiClips ?? []) {
+        durationSec = Math.max(durationSec, ((midiClip.startBeat + midiClip.lengthBeats) * 60) / project.bpm);
+      }
+    }
+    durationSec += tailSec;
+
+    const chunkDurationSec = 10;
+    const chunkFrames = Math.max(1, Math.round(sampleRate * chunkDurationSec));
+    const totalFrames = Math.ceil(durationSec * sampleRate);
+    const ranges = buildRenderChunkRanges(totalFrames, chunkFrames);
+    const preRollSec = estimateRenderPreRollSec(project);
+    const meter = new BS1770LoudnessMeter(sampleRate);
+    let rawTruePeakDb = -100;
+    let previousTailL = new Float32Array(0);
+    let previousTailR = new Float32Array(0);
+
+    const renderCoreRange = async (range: { startFrame: number; endFrame: number }) => {
+      const coreStartSec = range.startFrame / sampleRate;
+      const coreEndSec = range.endFrame / sampleRate;
+      const renderStartSec = Math.max(0, coreStartSec - preRollSec);
+      const renderProject = sliceProjectToRenderRange(project, renderStartSec, coreEndSec);
+      renderProject.master = {
+        ...renderProject.master,
+        exportNormalizeToTarget: false,
+        // The final ceiling is calculated from the complete programme below,
+        // never independently per chunk.
+        exportTruePeakCeilingDb: 0,
+      };
+      const rendered = await this.renderOfflineMasterAnalysis(
+        renderProject,
+        trackIdsToRender,
+        {
+          fixedDurationSec: coreEndSec - renderStartSec,
+          streamAudioRange,
+        },
+      );
+      const trimFrames = Math.round((coreStartSec - renderStartSec) * sampleRate);
+      const frameCount = range.endFrame - range.startFrame;
+      if (trimFrames < 0 || trimFrames + frameCount > rendered.pcmLeft.length) {
+        throw new Error('An offline render chunk returned fewer samples than requested.');
+      }
+      return {
+        left: rendered.pcmLeft.subarray(trimFrames, trimFrames + frameCount),
+        right: rendered.pcmRight.subarray(trimFrames, trimFrames + frameCount),
+      };
+    };
+
+    // Pass 1: measure the entire programme while retaining only one rendered
+    // chunk plus the small edge overlap needed for true-peak measurement.
+    for (let chunkIndex = 0; chunkIndex < ranges.length; chunkIndex += 1) {
+      const chunk = await renderCoreRange(ranges[chunkIndex]);
+      meter.push(chunk.left, chunk.right);
+      rawTruePeakDb = Math.max(rawTruePeakDb, measureTruePeakDb(chunk.left, chunk.right));
+
+      const overlapFrames = Math.min(12, previousTailL.length, chunk.left.length);
+      if (overlapFrames > 0) {
+        const joinedL = new Float32Array(overlapFrames * 2);
+        const joinedR = new Float32Array(overlapFrames * 2);
+        joinedL.set(previousTailL.subarray(previousTailL.length - overlapFrames), 0);
+        joinedR.set(previousTailR.subarray(previousTailR.length - overlapFrames), 0);
+        joinedL.set(chunk.left.subarray(0, overlapFrames), overlapFrames);
+        joinedR.set(chunk.right.subarray(0, overlapFrames), overlapFrames);
+        rawTruePeakDb = Math.max(rawTruePeakDb, measureTruePeakDb(joinedL, joinedR));
+      }
+      const keepFrames = Math.min(12, chunk.left.length);
+      previousTailL = chunk.left.slice(chunk.left.length - keepFrames);
+      previousTailR = chunk.right.slice(chunk.right.length - keepFrames);
+      onProgress?.({ phase: 'analyze', completedChunks: chunkIndex + 1, totalChunks: ranges.length });
+    }
+
+    const loudness = meter.getMetrics().integrated;
+    let gainAppliedDb = 0;
+    if (!trackIdsToRender && project.master.exportNormalizeToTarget && loudness > -65) {
+      gainAppliedDb = Math.max(-18, Math.min(18, (project.master.loudnessTargetLufs ?? -14) - loudness));
+    }
+
+    // Apply one programme-wide safety gain. Unlike independent per-chunk
+    // limiters this cannot pump or change gain at chunk boundaries.
+    const ceilingDb = project.master.exportTruePeakCeilingDb ?? -1;
+    const peakAfterNormalizationDb = rawTruePeakDb + gainAppliedDb;
+    if (ceilingDb < 0 && peakAfterNormalizationDb > ceilingDb) {
+      gainAppliedDb += ceilingDb - 0.25 - peakAfterNormalizationDb;
+    }
+    const gainLinear = Math.pow(10, gainAppliedDb / 20);
+    const finalTruePeakDb = rawTruePeakDb + gainAppliedDb;
+    const integratedLufs = loudness <= -65
+      ? -70
+      : Number((loudness + gainAppliedDb).toFixed(1));
+
+    // Pass 2: re-render and immediately write each encoded PCM block. No full
+    // programme AudioBuffer or complete WAV ArrayBuffer is created.
+    let byteLength = 0;
+    if (writePcmChunk) {
+      for (let chunkIndex = 0; chunkIndex < ranges.length; chunkIndex += 1) {
+        const chunk = await renderCoreRange(ranges[chunkIndex]);
+        const outputL = new Float32Array(chunk.left.length);
+        const outputR = new Float32Array(chunk.right.length);
+        for (let frame = 0; frame < chunk.left.length; frame += 1) {
+          outputL[frame] = chunk.left[frame] * gainLinear;
+          outputR[frame] = chunk.right[frame] * gainLinear;
+        }
+        const wavBlock = encodeWavBuffer(
+          [outputL, outputR],
+          sampleRate,
+          project.master.bitDepth,
+          project.master.dither,
+          Boolean(project.master.ditherNoiseShaping),
+        );
+        const pcmBlock = new Uint8Array(wavBlock, 44);
+        await writePcmChunk(pcmBlock);
+        byteLength += pcmBlock.byteLength;
+        onProgress?.({ phase: 'write', completedChunks: chunkIndex + 1, totalChunks: ranges.length });
+      }
+    }
+
+    return {
+      integratedLufs,
+      truePeakDb: Number(finalTruePeakDb.toFixed(2)),
+      durationSec,
+      gainAppliedDb: Number(gainAppliedDb.toFixed(2)),
+      byteLength,
+      chunkCount: ranges.length,
+      chunkDurationSec,
+    };
+  }
+
   public async renderOfflineWav(
     project: DawProject,
     trackIdsToRender?: string[]
