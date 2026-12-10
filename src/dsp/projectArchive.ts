@@ -126,7 +126,7 @@ export async function createProjectArchive(
     videoAssetEntry = 'video/source';
     zip.file(videoAssetEntry, videoBlob);
     archivedProject = {
-      ...project,
+      ...archivedProject,
       videoTrack: { ...project.videoTrack, videoUrl: null },
     };
   }
